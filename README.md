@@ -1,1 +1,40 @@
 # DynamicTouchPad
+
+A small macOS menu bar app for one-finger edge gestures on MacBook and Magic Trackpad devices.
+
+[Download the universal app and checksum](https://github.com/JokerHB/DynamicTouchPad/releases/latest) · macOS 13+ · Apple silicon and Intel
+
+| Start a swipe | Slide up | Slide down |
+| --- | --- | --- |
+| Left edge | Brighten | Dim |
+| Right edge | Raise volume | Lower volume |
+
+## Install and use
+
+1. Download the ZIP and matching SHA-256 file. In their folder, run `shasum -a 256 -c DynamicTouchPad-0.1.0-universal.zip.sha256`.
+2. Unzip and drag DynamicTouchPad.app to Applications. The build is ad hoc signed and has no Apple notarization. If macOS blocks opening, review [Apple’s guidance](https://support.apple.com/en-us/102445) and only proceed if you trust the source. You can also build locally.
+3. Open the app and slide one finger vertically within the outer 8% of the trackpad. Begin at the edge. A swipe from the center, a click-drag or a second finger cancels recognition. Normal macOS cursor movement still applies.
+4. Click **Done** to keep it running. Use the menu bar to pause, resume, quit or reopen settings. With the icon hidden, open DynamicTouchPad again from Applications or Spotlight.
+
+Assign brightness, volume or Off independently to each side. Adjust edge width (4–15%), sensitivity and direction. Haptic ticks, the level display and the menu bar icon are independent switches. Preferences stay on the Mac.
+
+## Hardware notes
+
+- Use the refresh button after attaching or reconnecting a Magic Trackpad or changing audio devices. The app also reconnects on wake. Haptics require compatible hardware and macOS feedback settings.
+- Brightness targets the active built-in panel, falling back to the primary display with the lid closed. Hardware dimming stops at 5%. When the display cannot report brightness, **Software dimming** uses a click-through shade over the primary screen down to 25% visibility. This leaves the backlight unchanged and may appear in screen captures. Swipe up, pause or quit to clear it.
+- Volume uses the default Core Audio output and preserves mute. Fixed-volume devices such as some HDMI outputs may show **Unavailable**.
+- The app uses private MultitouchSupport and DisplayServices interfaces. macOS updates can break these interfaces. Touch data is processed in memory. The app has no networking, analytics or gesture history.
+
+## Build and test
+
+With Xcode or the macOS command line tools installed, run these commands in the repository root.
+
+```sh
+Scripts/test.sh
+Scripts/build.sh
+open dist
+```
+
+The tests exercise raw frame decoding, gesture cancellation, direction, sensitivity and level limits. The build script compiles both architectures, signs the bundle, creates a ZIP, checks the extracted signature and writes a SHA-256 file. No third-party dependencies are needed.
+
+For a hardware smoke test, try short swipes on each side, then a center-to-edge swipe and two-finger scroll. Check pause and resume, turn off haptic feedback, and hide the icon. Reopen the app and confirm the settings persist.

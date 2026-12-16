@@ -1,0 +1,232 @@
+import SwiftUI
+
+final class Settings: ObservableObject {
+    @Published var enabled = true { didSet { save(); connect() } }
+    @Published var map = Mapping() {
+        didSet {
+            save()
+            gestures.removeAll()
+            if map.left != .brightness && map.right != .brightness { Dimming.shared.reset() }
+        }
+    }
+    @Published var haptics = true { didSet { save() } }
+    @Published var icon = true { didSet { save(); updateIcon?() } }
+    @Published var overlay = true { didSet { save() } }
+    @Published private(set) var connected = false
+    @Published private(set) var feedback: String?
+    @Published private(set) var unavailable = Set<Action>()
+    func checkLevels() {
+        unavailable = Set([Action.brightness, .volume].filter { Levels.apply($0) == nil })
+    }
+    var updateIcon: (() -> Void)?
+    private var gestures = [UInt: Gesture]()
+    private var lastTick: TimeInterval = 0
+    private var clear: DispatchWorkItem?
+    private let hud = HUD()
+
+    init() {
+        let d = UserDefaults.standard
+        d.register(defaults: ["enabled": true, "haptics": true, "icon": true, "overlay": true,
+                              "width": 0.08, "sensitivity": 1.25])
+        enabled = d.bool(forKey: "enabled")
+        haptics = d.bool(forKey: "haptics")
+        icon = d.bool(forKey: "icon")
+        overlay = d.bool(forKey: "overlay")
+        map = Mapping(left: Action(rawValue: d.string(forKey: "left") ?? "") ?? .brightness,
+                      right: Action(rawValue: d.string(forKey: "right") ?? "") ?? .volume,
+                      width: min(0.15, max(0.04, d.double(forKey: "width"))),
+                      sensitivity: min(2, max(0.5, d.double(forKey: "sensitivity"))),
+                      inverted: d.bool(forKey: "inverted"))
+        Trackpad.shared.onFrame = { [weak self] in self?.handle($0, $1) }
+    }
+
+    private func save() {
+        let d = UserDefaults.standard
+        d.set(enabled, forKey: "enabled")
+        d.set(haptics, forKey: "haptics")
+        d.set(icon, forKey: "icon")
+        d.set(overlay, forKey: "overlay")
+        d.set(map.left.rawValue, forKey: "left")
+        d.set(map.right.rawValue, forKey: "right")
+        d.set(map.width, forKey: "width")
+        d.set(map.sensitivity, forKey: "sensitivity")
+        d.set(map.inverted, forKey: "inverted")
+    }
+
+    @objc func displayChanged() {
+        Dimming.shared.reset()
+        checkLevels()
+    }
+
+    @objc func connect() {
+        Dimming.shared.reset()
+        gestures = [UInt: Gesture]()
+        if enabled { connected = Trackpad.shared.start() }
+        else { Trackpad.shared.stop(); connected = false }
+        checkLevels()
+        updateIcon?()
+    }
+
+    private func handle(_ key: UInt, _ frame: Frame) {
+        guard enabled && connected else { return }
+        if NSEvent.pressedMouseButtons != 0 { gestures[key, default: Gesture()].cancel(); return }
+        guard let change = gestures[key, default: Gesture()].feed(frame, map) else { return }
+        let dim = change.action == .brightness && unavailable.contains(.brightness)
+        let level = dim ? Dimming.shared.adjust(steps: change.steps) : Levels.apply(change.action, steps: change.steps)
+        let message = (dim ? "Software brightness" : change.action.rawValue) + (level.map { " \(Int(($0 * 100).rounded()))%" } ?? " unavailable")
+        feedback = message
+        if overlay { hud.show(change.action, level, message) }
+        let now = ProcessInfo.processInfo.systemUptime
+        if level != nil && haptics && now - lastTick > 0.075 {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            lastTick = now
+        }
+        clear?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.feedback = nil
+            self?.hud.hide()
+        }
+        clear = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: work)
+    }
+}
+
+private final class HUD {
+    private lazy var panel: NSPanel = {
+        let p = NSPanel(contentRect: NSMakeRect(0, 0, 238, 56), styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.ignoresMouseEvents = true
+        p.hidesOnDeactivate = false
+        p.level = .statusBar
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        return p
+    }()
+
+    func show(_ action: Action, _ level: Float?, _ message: String) {
+        guard let screen = NSScreen.main?.visibleFrame else { return }
+        let view = HStack(spacing: 12) {
+            Image(systemName: action.symbol).foregroundStyle(action.tint)
+            if let level {
+                ProgressView(value: level).tint(action.tint).frame(width: 108)
+                Text("\(Int((level * 100).rounded()))%").monospacedDigit()
+            } else { Text(message) }
+        }.font(.headline).frame(width: 238, height: 56).background(.regularMaterial, in: Capsule())
+        if let host = panel.contentView as? NSHostingView<AnyView> { host.rootView = AnyView(view) }
+        else { panel.contentView = NSHostingView(rootView: AnyView(view)) }
+        panel.setFrameOrigin(NSPoint(x: screen.midX - 119, y: screen.minY + 60))
+        panel.orderFrontRegardless()
+    }
+
+    func hide() { panel.orderOut(nil) }
+}
+
+extension Action {
+    var tint: Color {
+        switch self {
+        case .brightness: return .orange
+        case .volume: return .teal
+        case .off: return .secondary
+        }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: Settings
+    private var status: String {
+        if !model.enabled { return "Gestures paused" }
+        return model.connected ? Trackpad.shared.names.joined(separator: " + ") : "No trackpad connected"
+    }
+
+    var body: some View {
+        VStack(spacing: 18) {
+            HStack {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Edge gestures").font(.title.bold())
+                    HStack(spacing: 6) {
+                        Circle().fill(model.connected ? Color.green : .secondary).frame(width: 7, height: 7)
+                        Text(model.feedback ?? status).foregroundStyle(.secondary)
+                        if model.enabled {
+                            Button { model.connect() } label: { Image(systemName: "arrow.clockwise") }
+                                .buttonStyle(.plain).help("Reconnect trackpads")
+                        }
+                    }
+                }
+                Spacer()
+                Toggle("Enable gestures", isOn: $model.enabled).labelsHidden().toggleStyle(.switch)
+            }
+            HStack(spacing: 16) {
+                edge("Left edge", $model.map.left)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 13).fill(.primary.opacity(0.045))
+                    HStack(spacing: 0) {
+                        strip(model.map.left)
+                        Spacer()
+                        Image(systemName: "hand.point.up.left").font(.system(size: 25)).foregroundStyle(.secondary)
+                        Spacer()
+                        strip(model.map.right)
+                    }
+                }.frame(width: 178, height: 112).clipShape(RoundedRectangle(cornerRadius: 13))
+                    .overlay(RoundedRectangle(cornerRadius: 13).stroke(.primary.opacity(0.16)))
+                edge("Right edge", $model.map.right)
+            }
+            Text(model.map.inverted ? "Start at an edge and slide one finger down to increase." :
+                 "Start at an edge and slide one finger up to increase.").foregroundStyle(.secondary)
+            VStack(spacing: 12) {
+                slider("Edge width", $model.map.width, 0.04...0.15, 0.01, String(format: "%.0f%%", model.map.width * 100))
+                slider("Sensitivity", $model.map.sensitivity, 0.5...2, 0.05, String(format: "%.2f×", model.map.sensitivity))
+                Divider()
+                Toggle("Reverse swipe direction", isOn: $model.map.inverted)
+                Toggle("Haptic feedback", isOn: $model.haptics)
+                Toggle("Show level on screen", isOn: $model.overlay)
+                Toggle("Show menu bar icon", isOn: $model.icon)
+            }.toggleStyle(RowSwitch()).controlSize(.small).padding(16)
+                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+            HStack {
+                Text("Reopen DynamicTouchPad to return to settings.").font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
+                Button("Done") { NSApp.keyWindow?.close() }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(24).frame(width: 520).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func strip(_ action: Action) -> some View {
+        action.tint.opacity(0.22).frame(width: 178 * model.map.width + 5)
+            .overlay(Image(systemName: "arrow.up.and.down").foregroundStyle(action.tint))
+    }
+
+    private func edge(_ title: String, _ binding: Binding<Action>) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: binding.wrappedValue.symbol).font(.title2).foregroundStyle(binding.wrappedValue.tint)
+            Text(title).fontWeight(.medium)
+            Picker(title, selection: binding) {
+                ForEach(Action.allCases, id: \.self) { Text($0.rawValue) }
+            }.labelsHidden()
+            if model.unavailable.contains(binding.wrappedValue) {
+                Text(binding.wrappedValue == .brightness ? "Software dimming" : "Unavailable").font(.caption).foregroundStyle(.secondary)
+            } else { Text(" ").font(.caption) }
+        }.frame(width: 124)
+    }
+
+    private func slider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>,
+                        _ step: Double, _ label: String) -> some View {
+        HStack {
+            Text(title).frame(width: 95, alignment: .leading)
+            Slider(value: value, in: range, step: step).accessibilityLabel(title)
+            Text(label).monospacedDigit().frame(width: 56, alignment: .trailing)
+        }
+    }
+}
+
+
+private struct RowSwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack {
+            configuration.label
+            Spacer()
+            Toggle(isOn: configuration.$isOn) { configuration.label }.labelsHidden().toggleStyle(.switch)
+        }
+    }
+}

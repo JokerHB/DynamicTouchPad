@@ -1,0 +1,49 @@
+name: Package macOS app
+on:
+  push:
+    branches: [main]
+    paths: [Info.plist]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: Scripts/test.sh
+      - run: Scripts/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOS
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macOS
+      - name: Publish versioned ZIP and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c *.sha256
+          zip=(DynamicTouchPad-*-universal.zip)
+          version=${zip[0]#DynamicTouchPad-}
+          version=${version%-universal.zip}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "DynamicTouchPad $version" \
+            --notes "Slide the left edge for brightness and the right for volume. For macOS 13 or newer on Apple silicon or Intel. Unzip and move the app to Applications. Ad hoc signed and unnotarized. See README for compatibility and verification." \
+            *.zip *.sha256
