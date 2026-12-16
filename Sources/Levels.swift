@@ -24,7 +24,7 @@ enum Levels {
               let set = dlsym(display, "DisplayServicesSetBrightness"),
               CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success else { return nil }
         let active = ids.prefix(Int(count))
-        let preferred = active.first(where: { CGDisplayIsBuiltin($0) != 0 }) ?? CGMainDisplayID()
+        guard let preferred = active.first(where: { CGDisplayIsBuiltin($0) != 0 }) ?? active.first else { return nil }
         var level: Float = 0
         guard unsafeBitCast(get, to: Get.self)(preferred, &level) == 0, (0...1).contains(level) else { return nil }
         let next = Action.brightness.adjusted(level, by: steps)
