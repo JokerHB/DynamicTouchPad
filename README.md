@@ -1,5 +1,7 @@
 # DynamicTouchPad
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 A small macOS menu bar app for one-finger edge gestures on MacBook and Magic Trackpad devices.
 
 [Download the universal app and checksum](https://github.com/JokerHB/DynamicTouchPad/releases/latest) · macOS 13+ · Apple silicon and Intel
