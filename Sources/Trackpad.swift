@@ -27,14 +27,71 @@ private let receive: Callback = { device, data, count, _, _ in
     return 0
 }
 
+// Each callback carries the source device pointer. Use it only as a session
+// key, and resolve the actual hardware ID before opening a haptic actuator.
+struct HapticRouter {
+    private var sinks = [UInt: () -> Bool]()
+    private var lastTick = [UInt: TimeInterval]()
+
+    mutating func register(_ key: UInt, pulse: @escaping () -> Bool) {
+        sinks[key] = pulse
+        lastTick[key] = nil
+    }
+
+    @discardableResult
+    mutating func tick(_ key: UInt, enabled: Bool, now: TimeInterval) -> Bool {
+        guard enabled, let pulse = sinks[key] else { return false }
+        if let last = lastTick[key], now - last < 0.075 { return false }
+        lastTick[key] = now
+        return pulse()
+    }
+}
+
+private final class Actuator {
+    typealias Control = @convention(c) (Device) -> Int32
+    typealias Pulse = @convention(c) (Device, Int32, UInt32, Float, Float) -> Int32
+    private let ref: CFTypeRef
+    private let close: Control
+    private let actuate: Pulse
+
+    init?(pad: Device, api: Trackpad) {
+        guard let getID: @convention(c) (Device, UnsafeMutablePointer<UInt64>) -> Int32 = api.symbol("MTDeviceGetDeviceID"),
+              let create: @convention(c) (UInt64) -> Unmanaged<CFTypeRef>? = api.symbol("MTActuatorCreateFromDeviceID"),
+              let open: Control = api.symbol("MTActuatorOpen"),
+              let close: Control = api.symbol("MTActuatorClose"),
+              let actuate: Pulse = api.symbol("MTActuatorActuate") else { return nil }
+        var id: UInt64 = 0
+        guard getID(pad, &id) == 0, id != 0, let ref = create(id)?.takeRetainedValue(),
+              open(Unmanaged.passUnretained(ref).toOpaque()) == 0 else { return nil }
+        self.ref = ref
+        self.close = close
+        self.actuate = actuate
+    }
+
+    func pulse() -> Bool {
+        actuate(Unmanaged.passUnretained(ref).toOpaque(), 6, 0, 0, 0) == 0
+    }
+
+    deinit { _ = close(Unmanaged.passUnretained(ref).toOpaque()) }
+}
+
 final class Trackpad {
     static let shared = Trackpad()
     var onFrame: ((UInt, Frame) -> Void)?
     fileprivate var active = Set<UInt>()
     private(set) var names = [String]()
+    private var haptics = HapticRouter()
+    private(set) var externalKeys = [UInt]()
+    var internalFallback: (() -> Void)?
+
+    @discardableResult
+    func tick(_ key: UInt, enabled: Bool) -> Bool {
+        haptics.tick(key, enabled: enabled, now: ProcessInfo.processInfo.systemUptime)
+    }
+
     private var devices: CFArray?
     private let handle = dlopen("/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport", RTLD_NOW)
-    private func symbol<T>(_ name: String) -> T? {
+    fileprivate func symbol<T>(_ name: String) -> T? {
         guard let handle, let address = dlsym(handle, name) else { return nil }
         return unsafeBitCast(address, to: T.self)
     }
@@ -60,7 +117,16 @@ final class Trackpad {
             register(pad, receive)
             start(pad, 0)
             if running(pad) {
-                active.insert(UInt(bitPattern: pad))
+                let key = UInt(bitPattern: pad)
+                active.insert(key)
+                if !internalPad { externalKeys.append(key) }
+                let actuator = Actuator(pad: pad, api: self)
+                haptics.register(key) { [weak self] in
+                    if actuator?.pulse() == true { return true }
+                    // Never fall back to the laptop for an external swipe.
+                    if internalPad { self?.internalFallback?() }
+                    return false
+                }
                 names.append(internalPad ? "Built-in trackpad" : "Magic Trackpad")
             } else { disconnect(pad) }
         }
@@ -68,6 +134,8 @@ final class Trackpad {
     }
 
     func stop() {
+        haptics = HapticRouter()
+        externalKeys.removeAll()
         for key in active {
             if let pad = Device(bitPattern: key) { disconnect(pad) }
         }

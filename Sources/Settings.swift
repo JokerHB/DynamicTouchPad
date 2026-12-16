@@ -20,7 +20,14 @@ final class Settings: ObservableObject {
     }
     var updateIcon: (() -> Void)?
     private var gestures = [UInt: Gesture]()
-    private var lastTick: TimeInterval = 0
+    @Published private(set) var testResult: String?
+
+    func testExternal() {
+        guard enabled, haptics else { return }
+        let keys = Trackpad.shared.externalKeys
+        let sent = keys.map { Trackpad.shared.tick($0, enabled: haptics) }
+        testResult = !sent.isEmpty && sent.allSatisfy { $0 } ? "Pulse sent" : "Retry connection"
+    }
     private var clear: DispatchWorkItem?
     private let hud = HUD()
 
@@ -37,6 +44,9 @@ final class Settings: ObservableObject {
                       width: min(0.15, max(0.04, d.double(forKey: "width"))),
                       sensitivity: min(2, max(0.5, d.double(forKey: "sensitivity"))),
                       inverted: d.bool(forKey: "inverted"))
+        Trackpad.shared.internalFallback = {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
         Trackpad.shared.onFrame = { [weak self] in self?.handle($0, $1) }
     }
 
@@ -59,6 +69,7 @@ final class Settings: ObservableObject {
     }
 
     @objc func connect() {
+        testResult = nil
         Dimming.shared.reset()
         gestures = [UInt: Gesture]()
         if enabled { connected = Trackpad.shared.start() }
@@ -76,11 +87,7 @@ final class Settings: ObservableObject {
         let message = (dim ? "Software brightness" : change.action.rawValue) + (level.map { " \(Int(($0 * 100).rounded()))%" } ?? " unavailable")
         feedback = message
         if overlay { hud.show(change.action, level, message) }
-        let now = ProcessInfo.processInfo.systemUptime
-        if level != nil && haptics && now - lastTick > 0.075 {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            lastTick = now
-        }
+        if level != nil { Trackpad.shared.tick(key, enabled: haptics) }
         clear?.cancel()
         let work = DispatchWorkItem { [weak self] in
             self?.feedback = nil
@@ -179,6 +186,13 @@ struct SettingsView: View {
                 Divider()
                 Toggle("Reverse swipe direction", isOn: $model.map.inverted)
                 Toggle("Haptic feedback", isOn: $model.haptics)
+                if model.connected && !Trackpad.shared.externalKeys.isEmpty && model.haptics {
+                    HStack {
+                        Button("Test Magic Trackpad") { model.testExternal() }
+                        if let result = model.testResult { Text(result).foregroundStyle(.secondary) }
+                        Spacer()
+                    }
+                }
                 Toggle("Show level on screen", isOn: $model.overlay)
                 Toggle("Show menu bar icon", isOn: $model.icon)
             }.toggleStyle(RowSwitch()).controlSize(.small).padding(16)
