@@ -13,13 +13,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let atLogin = LoginItem.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
         settings.updateIcon = { [weak self] in self?.refreshMenu() }
         settings.connect()
         NotificationCenter.default.addObserver(settings, selector: #selector(Settings.displayChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(settings, selector: #selector(Settings.connect),
             name: NSWorkspace.didWakeNotification, object: nil)
-        show()
+        if !atLogin { show() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -52,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func toggle() { settings.enabled.toggle() }
 
     @objc private func show() {
+        settings.loginItem.refresh()
         settings.checkLevels()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)

@@ -11,12 +11,16 @@ A small macOS menu bar app for one-finger edge gestures on MacBook and Magic Tra
 
 ## Install and use
 
-1. Download the ZIP and matching SHA-256 file. In their folder, run `shasum -a 256 -c DynamicTouchPad-0.1.1-universal.zip.sha256`.
+1. Download the ZIP and matching SHA-256 file. In their folder, run `shasum -a 256 -c DynamicTouchPad-0.1.2-universal.zip.sha256`.
 2. Unzip and drag DynamicTouchPad.app to Applications. The build is ad hoc signed and has no Apple notarization. If macOS blocks opening, review [Apple’s guidance](https://support.apple.com/en-us/102445) and only proceed if you trust the source. You can also build locally.
 3. Open the app and slide one finger vertically within the outer 8% of the trackpad. Begin at the edge. A swipe from the center, a click-drag or a second finger cancels recognition. Normal macOS cursor movement still applies.
 4. Click **Done** to keep it running. Use the menu bar to pause, resume, quit or reopen settings. With the icon hidden, open DynamicTouchPad again from Applications or Spotlight.
 
 Assign brightness, volume or Off independently to each side. Adjust edge width (4–15%), sensitivity and direction. Haptic ticks, the level display and the menu bar icon are independent switches. Preferences stay on the Mac.
+
+## Launch at login
+
+Open DynamicTouchPad from Applications and turn on **Launch at login**. This option is off by default. If macOS requires approval, click **Login Items…** and allow DynamicTouchPad. The app starts in the background when you sign in, including after a restart. It remembers paused gestures and menu bar visibility. Open it again from Applications or Spotlight to see settings. Turn off **Launch at login** to remove the login item without quitting the running app.
 
 ## Hardware notes
 
@@ -36,6 +40,6 @@ Scripts/build.sh
 open dist
 ```
 
-The tests exercise raw frame decoding, gesture cancellation, direction, sensitivity and level limits. The build script compiles both architectures, signs the bundle, creates a ZIP, checks the extracted signature and writes a SHA-256 file. No third-party dependencies are needed.
+The tests exercise raw frame decoding, gesture cancellation, direction, sensitivity, level limits, per-device haptics and login-item behavior. The build script compiles both architectures, signs the bundle, creates a ZIP, checks the extracted signature and writes a SHA-256 file. No third-party dependencies are needed.
 
 For a hardware smoke test, try short swipes on each side, then a center-to-edge swipe and two-finger scroll. Check pause and resume, turn off haptic feedback, and hide the icon. Reopen the app and confirm the settings persist.

@@ -10,8 +10,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
-    timeout-minutes: 15
+    runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,5 +45,5 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "DynamicTouchPad $version" \
-            --notes "Slide the left edge for brightness and the right for volume. For macOS 13 or newer on Apple silicon or Intel. Unzip and move the app to Applications. Ad hoc signed and unnotarized. See README for compatibility and verification." \
+            --notes "Optional Launch at login starts DynamicTouchPad in the background. Haptic feedback follows the trackpad you use, with a Magic Trackpad test in Settings. For macOS 13 or newer on Apple silicon or Intel. Unzip and move the app to Applications. Ad hoc signed and unnotarized. See README for compatibility and verification." \
             *.zip *.sha256

@@ -1,4 +1,6 @@
 import Foundation
+import AppKit
+import ServiceManagement
 
 var checks = 0
 func expect(_ ok: Bool, line: Int = #line) {
@@ -69,4 +71,50 @@ expect(!router.tick(2, enabled: true, now: 3))
 router.register(2) { false }
 expect(!router.tick(2, enabled: true, now: 4))
 expect(pulses.count == 3)
+// Exercise login registration without modifying the developer's login items.
+final class FakeLoginService: LoginService {
+    var status = SMAppService.Status.notRegistered
+    var requests = [Bool]()
+    var fail = false
+    func register() throws {
+        requests.append(true)
+        if fail { throw CocoaError(.fileWriteNoPermission) }
+        status = .enabled
+    }
+    func unregister() throws {
+        requests.append(false)
+        if fail { throw CocoaError(.fileWriteNoPermission) }
+        status = .notRegistered
+    }
+}
+
+let service = FakeLoginService()
+let login = LoginItem(service: service)
+expect(!login.requested && service.requests.isEmpty)
+login.setRequested(true)
+login.setRequested(true)
+expect(login.requested && service.requests == [true])
+service.status = .requiresApproval
+login.refresh()
+expect(login.status == .requiresApproval && login.requested)
+login.setRequested(false)
+expect(!login.requested && service.requests == [true, false])
+service.fail = true
+login.setRequested(true)
+expect(!login.requested && login.errorMessage != nil)
+service.status = .enabled
+login.refresh()
+expect(login.requested && login.errorMessage == nil)
+login.setRequested(false)
+expect(login.requested && login.errorMessage != nil)
+service.status = .notRegistered
+login.refresh()
+expect(!login.requested && login.errorMessage == nil)
+
+let openEvent = NSAppleEventDescriptor(eventClass: kCoreEventClass, eventID: kAEOpenApplication,
+    targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+expect(!LoginItem.isLoginLaunch(nil))
+expect(!LoginItem.isLoginLaunch(openEvent))
+openEvent.setParam(NSAppleEventDescriptor(enumCode: keyAELaunchedAsLogInItem), forKeyword: keyAEPropData)
+expect(LoginItem.isLoginLaunch(openEvent))
 print("\(checks) checks passed")

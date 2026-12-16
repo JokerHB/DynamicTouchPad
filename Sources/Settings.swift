@@ -1,6 +1,7 @@
 import SwiftUI
 
 final class Settings: ObservableObject {
+    let loginItem = LoginItem()
     @Published var enabled = true { didSet { save(); connect() } }
     @Published var map = Mapping() {
         didSet {
@@ -195,6 +196,7 @@ struct SettingsView: View {
                 }
                 Toggle("Show level on screen", isOn: $model.overlay)
                 Toggle("Show menu bar icon", isOn: $model.icon)
+                LoginItemRow(item: model.loginItem)
             }.toggleStyle(RowSwitch()).controlSize(.small).padding(16)
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
             HStack {
@@ -234,6 +236,29 @@ struct SettingsView: View {
     }
 }
 
+
+private struct LoginItemRow: View {
+    @ObservedObject var item: LoginItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Launch at login", isOn: Binding(get: { item.requested }, set: item.setRequested))
+                .help("Start in the background when you sign in to this Mac.")
+            if item.status == .requiresApproval || item.errorMessage != nil {
+                HStack {
+                    Text(item.errorMessage ?? "Allow DynamicTouchPad in System Settings to finish setup.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Login Items…", action: item.openSettings)
+                }
+            }
+        }
+        .onAppear { item.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            item.refresh()
+        }
+    }
+}
 
 private struct RowSwitch: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
