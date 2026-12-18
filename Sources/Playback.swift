@@ -13,8 +13,12 @@ struct Playback {
         self.duration = duration
     }
 
+    func positioned(at seconds: Double) -> Playback {
+        Playback(id: id, seconds: min(duration, max(0, seconds)), duration: duration, playing: true)!
+    }
+
     func shifted(by delta: Double) -> Playback {
-        Playback(id: id, seconds: min(duration, max(0, seconds + delta)), duration: duration, playing: true)!
+        positioned(at: seconds + delta)
     }
 
     var label: String {
@@ -75,8 +79,8 @@ final class NowPlaying: MediaPlayer {
     func seek(to seconds: Double) { seekTime?(seconds) }
 }
 
-// One session per swipe. Accumulate relative motion locally because players
-// can keep reporting the old position until a seek finishes buffering.
+// One session per swipe. Keep the target locally because players can keep
+// reporting the old position until a seek finishes buffering.
 final class ScrubSession {
     private let player: MediaPlayer
     private var target: Playback?
@@ -93,8 +97,22 @@ final class ScrubSession {
 
     func move(_ seconds: Int) -> Playback? {
         guard let previous = target else { return nil }
-        let next = previous.shifted(by: Double(seconds))
-        guard next.seconds != previous.seconds else { return nil }
+        return advance(previous.shifted(by: Double(seconds)))
+    }
+
+    func move(toProgress progress: Double) -> Playback? {
+        guard let previous = target, progress.isFinite else { return nil }
+        let fraction = min(1, max(0, progress))
+        return advance(previous.positioned(at: fraction * previous.duration))
+    }
+
+    func move(_ change: Change) -> Playback? {
+        if let progress = change.progress { return move(toProgress: progress) }
+        return move(change.steps)
+    }
+
+    private func advance(_ next: Playback) -> Playback? {
+        guard let previous = target, next.seconds != previous.seconds else { return nil }
         target = next
         if let lastWrite {
             if pending == nil {

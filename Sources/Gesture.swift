@@ -29,6 +29,7 @@ struct Mapping {
     var inverted = false
     var top = true
     var bottom = true
+    var dragTimeline = true
 }
 
 enum Frame {
@@ -39,6 +40,14 @@ enum Frame {
 struct Change: Equatable {
     let action: Action
     let steps: Int
+    // Absolute timeline position (0...1) for a direct timeline drag.
+    let progress: Double?
+
+    init(action: Action, steps: Int, progress: Double? = nil) {
+        self.action = action
+        self.steps = steps
+        self.progress = progress
+    }
 }
 
 struct Gesture {
@@ -52,6 +61,8 @@ struct Gesture {
         var anchor = 0.0
         var lastPosition = 0.0
         var lastTime: TimeInterval
+        var lastProgress: Double?
+        var lastProgressX: Double?
     }
     private var stroke: Stroke?
     private var blocked = false
@@ -104,17 +115,33 @@ struct Gesture {
             let position = horizontal ? x : y
             let distance = horizontal ? (s.y < 0.5 ? y : 1 - y) : (s.x < 0.5 ? x : 1 - x)
             let delta = position - s.anchor
-            guard distance <= map.width + 0.025, abs(delta) < 0.25 else { cancel(); return nil }
+            let direct = horizontal && map.dragTimeline
+            guard distance <= map.width + 0.025,
+                  direct || abs(delta) < 0.25 else { cancel(); return nil }
             // At the default sensitivity a full-width swipe spans 60 seconds.
             let scale = (horizontal ? 48.0 : 32.0) * min(2, max(0.5, map.sensitivity))
             let steps = Int(delta * scale + (delta > 0 ? 1e-6 : -1e-6))
-            guard steps != 0 else { stroke = s; return nil }
+            let progress: Double? = direct ? (position * 1000).rounded() / 1000 : nil
+            let progressChanged: Bool
+            if let progress {
+                // A small dead band stops a resting finger from sending seeks.
+                let moved = s.lastProgressX.map { abs(position - $0) >= 0.0015 } ?? true
+                let rounded = s.lastProgress.map { abs(progress - $0) >= 0.0005 } ?? true
+                progressChanged = moved && rounded
+            } else {
+                progressChanged = false
+            }
+            guard steps != 0 || progressChanged else { stroke = s; return nil }
             speed = abs(position - s.lastPosition) / max(0.001, now - s.lastTime)
             s.lastPosition = position
             s.lastTime = now
             s.anchor += Double(steps) / scale
+            if let progress {
+                s.lastProgress = progress
+                s.lastProgressX = position
+            }
             stroke = s
-            return Change(action: action, steps: !horizontal && map.inverted ? -steps : steps)
+            return Change(action: action, steps: !horizontal && map.inverted ? -steps : steps, progress: progress)
         }
     }
 }

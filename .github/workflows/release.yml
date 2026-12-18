@@ -45,5 +45,5 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "DynamicTouchPad $version" \
-            --notes "Fixes top and bottom edge seeking for foreground QQ Music and Bilibili video pages. Open DynamicTouchPad settings and click Accessibility… to allow player shortcuts, then bring the player to the front. Tested the shortcuts in QQ Music for Mac and Bilibili in Microsoft Edge. Other players still depend on macOS Now Playing support. For macOS 13 or newer on Apple silicon or Intel. Unzip and move the app to Applications. Ad hoc signed and unnotarized. See README for compatibility and verification." \
+            --notes "Adds a Drag timeline mode for top and bottom edge seeking while media is playing in a player with a seekable system timeline. Sliding along the edge picks a position directly: left is the start and right is the end. Drag timeline is on by default; turn it off for relative swipe seeking. QQ Music and Bilibili keep their step shortcuts when Accessibility is enabled and the player is in front. For macOS 13 or newer on Apple silicon or Intel. Unzip and move the app to Applications. Ad hoc signed and unnotarized. See README for compatibility and verification." \
             *.zip *.sha256

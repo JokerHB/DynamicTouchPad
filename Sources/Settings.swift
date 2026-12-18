@@ -3,6 +3,8 @@ import SwiftUI
 final class Settings: ObservableObject {
     let loginItem = LoginItem()
     @Published var accessibility = AXIsProcessTrusted()
+    private var loading = true
+    private let defaults: UserDefaults
 
     func requestAccessibility() {
         let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
@@ -11,18 +13,19 @@ final class Settings: ObservableObject {
             NSWorkspace.shared.open(url)
         }
     }
-    @Published var enabled = true { didSet { save(); connect() } }
+    @Published var enabled = true { didSet { guard !loading else { return }; save(); connect() } }
     @Published var map = Mapping() {
         didSet {
+            guard !loading else { return }
             save()
             gestures.removeAll()
             sessions.removeAll()
             if map.left != .brightness && map.right != .brightness { Dimming.shared.reset() }
         }
     }
-    @Published var haptics = true { didSet { save() } }
-    @Published var icon = true { didSet { save(); updateIcon?() } }
-    @Published var overlay = true { didSet { save() } }
+    @Published var haptics = true { didSet { guard !loading else { return }; save() } }
+    @Published var icon = true { didSet { guard !loading else { return }; save(); updateIcon?() } }
+    @Published var overlay = true { didSet { guard !loading else { return }; save() } }
     @Published private(set) var connected = false
     @Published private(set) var feedback: String?
     @Published private(set) var unavailable = Set<Action>()
@@ -49,10 +52,12 @@ final class Settings: ObservableObject {
     private var clear: DispatchWorkItem?
     private let hud = HUD()
 
-    init() {
-        let d = UserDefaults.standard
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let d = defaults
         d.register(defaults: ["enabled": true, "haptics": true, "icon": true, "overlay": true,
-                              "top": true, "bottom": true, "width": 0.08, "sensitivity": 1.25])
+                              "top": true, "bottom": true, "dragTimeline": true,
+                              "width": 0.08, "sensitivity": 1.25])
         enabled = d.bool(forKey: "enabled")
         haptics = d.bool(forKey: "haptics")
         icon = d.bool(forKey: "icon")
@@ -62,15 +67,17 @@ final class Settings: ObservableObject {
                       width: min(0.15, max(0.04, d.double(forKey: "width"))),
                       sensitivity: min(2, max(0.5, d.double(forKey: "sensitivity"))),
                       inverted: d.bool(forKey: "inverted"),
-                      top: d.bool(forKey: "top"), bottom: d.bool(forKey: "bottom"))
+                      top: d.bool(forKey: "top"), bottom: d.bool(forKey: "bottom"),
+                      dragTimeline: d.bool(forKey: "dragTimeline"))
         Trackpad.shared.internalFallback = {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
         Trackpad.shared.onFrame = { [weak self] in self?.handle($0, $1, $2) }
+        loading = false
     }
 
     private func save() {
-        let d = UserDefaults.standard
+        let d = defaults
         d.set(enabled, forKey: "enabled")
         d.set(haptics, forKey: "haptics")
         d.set(icon, forKey: "icon")
@@ -79,6 +86,7 @@ final class Settings: ObservableObject {
         d.set(map.right.rawValue, forKey: "right")
         d.set(map.top, forKey: "top")
         d.set(map.bottom, forKey: "bottom")
+        d.set(map.dragTimeline, forKey: "dragTimeline")
         d.set(map.width, forKey: "width")
         d.set(map.sensitivity, forKey: "sensitivity")
         d.set(map.inverted, forKey: "inverted")
@@ -136,7 +144,7 @@ final class Settings: ObservableObject {
             }
             switch sessions[key] {
             case let .timeline(session):
-                guard let position = session.move(change.steps) else { return }
+                guard let position = session.move(change) else { return }
                 level = Float(position.seconds / position.duration)
                 message = position.label
             case let .shortcut(session):
@@ -271,8 +279,8 @@ struct SettingsView: View {
                 }.toggleStyle(.checkbox)
                 if model.map.top || model.map.bottom {
                     HStack {
-                        Text(model.accessibility ? "Slide left or right with QQ Music or a Bilibili video in front."
-                             : "Allow Accessibility to seek in QQ Music and Bilibili.")
+                        Text(model.accessibility ? "QQ Music and Bilibili use step shortcuts. Other supported players use the system timeline."
+                             : "QQ Music and Bilibili use step shortcuts; allow Accessibility to enable them.")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         if !model.accessibility {
@@ -283,6 +291,17 @@ struct SettingsView: View {
                     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                         model.accessibility = AXIsProcessTrusted()
                     }
+                    HStack {
+                        Toggle("Drag timeline", isOn: $model.map.dragTimeline)
+                            .toggleStyle(.checkbox)
+                            .help("Slide along the top or bottom edge to pick a position in the playback timeline. QQ Music and Bilibili keep their step shortcuts.")
+                        Spacer()
+                    }
+                    Text(model.map.dragTimeline
+                         ? "Slide to a point on the system timeline: left is the start, right is the end."
+                         : "Slide left or right to seek in steps; sensitivity controls how far a swipe moves.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Divider()
                 slider("Edge width", $model.map.width, 0.04...0.15, 0.01, String(format: "%.0f%%", model.map.width * 100))
