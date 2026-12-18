@@ -32,8 +32,8 @@ protocol MediaPlayer {
     func seek(to seconds: Double)
 }
 
-// Resolve the optional system player interface at runtime. No key presses,
-// foreground app switching, title collection, or polling while idle.
+// Resolve the optional system player interface at runtime. This path never
+// sends keys or polls while idle. Foreground shortcuts live in PlayerShortcuts.
 final class NowPlaying: MediaPlayer {
     private typealias Seek = @convention(c) (Double) -> Void
     private let seekTime: Seek?
@@ -88,6 +88,8 @@ final class ScrubSession {
         self.player = player
         target = player.current()
     }
+
+    var available: Bool { target != nil }
 
     func move(_ seconds: Int) -> Playback? {
         guard let previous = target else { return nil }

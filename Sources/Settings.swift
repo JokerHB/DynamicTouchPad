@@ -2,6 +2,15 @@ import SwiftUI
 
 final class Settings: ObservableObject {
     let loginItem = LoginItem()
+    @Published var accessibility = AXIsProcessTrusted()
+
+    func requestAccessibility() {
+        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        accessibility = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        if !accessibility, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
     @Published var enabled = true { didSet { save(); connect() } }
     @Published var map = Mapping() {
         didSet {
@@ -22,7 +31,12 @@ final class Settings: ObservableObject {
     }
     var updateIcon: (() -> Void)?
     private lazy var player = NowPlaying()
-    private var sessions = [UInt: ScrubSession]()
+    private enum SeekSession {
+        case timeline(ScrubSession)
+        case shortcut(ShortcutSession)
+        case unavailable
+    }
+    private var sessions = [UInt: SeekSession]()
     private var gestures = [UInt: Gesture]()
     @Published private(set) var testResult: String?
 
@@ -90,7 +104,7 @@ final class Settings: ObservableObject {
         guard enabled && connected else { return }
         let dragging = NSEvent.pressedMouseButtons != 0
         if case .lifted = frame {
-            if !dragging { sessions[key]?.flush() }
+            if !dragging, case let .timeline(session) = sessions[key] { session.flush() }
             sessions[key] = nil
             gestures[key] = nil
             return
@@ -103,19 +117,49 @@ final class Settings: ObservableObject {
         let level: Float?
         let message: String
         if change.action == .seek {
-            let session = sessions[key] ?? ScrubSession(player: player)
-            sessions[key] = session
-            guard let position = session.move(change.steps) else { return }
-            level = Float(position.seconds / position.duration)
-            message = position.label
+            if sessions[key] == nil {
+                if let target = ShortcutTarget.current() {
+                    sessions[key] = .shortcut(ShortcutSession(target: target))
+                } else {
+                    let session = ScrubSession(player: player)
+                    if session.available {
+                        sessions[key] = .timeline(session)
+                    } else {
+                        sessions[key] = .unavailable
+                        let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+                        let supported = PlayerShortcut.browsers.contains(bundle) || bundle == PlayerShortcut.qqID
+                        let hint = supported && !AXIsProcessTrusted() ? "Allow Accessibility" : "No seek target"
+                        show(.seek, nil, hint)
+                        return
+                    }
+                }
+            }
+            switch sessions[key] {
+            case let .timeline(session):
+                guard let position = session.move(change.steps) else { return }
+                level = Float(position.seconds / position.duration)
+                message = position.label
+            case let .shortcut(session):
+                guard let command = session.move(change.steps, now: time) else { return }
+                level = nil
+                message = command
+            case .unavailable, nil:
+                return
+            }
         } else {
             let dim = change.action == .brightness && unavailable.contains(.brightness)
             level = dim ? Dimming.shared.adjust(steps: change.steps) : Levels.apply(change.action, steps: change.steps)
             message = (dim ? "Software brightness" : change.action.rawValue) + (level.map { " \(Int(($0 * 100).rounded()))%" } ?? " unavailable")
         }
+        show(change.action, level, message)
+        if level != nil || change.action == .seek {
+            Trackpad.shared.tick(key, enabled: haptics, speed: gestures[key]?.speed ?? 0)
+        }
+    }
+
+    private func show(_ action: Action, _ level: Float?, _ message: String) {
         feedback = message
-        if overlay { hud.show(change.action, level, message) }
-        if level != nil { Trackpad.shared.tick(key, enabled: haptics, speed: gestures[key]?.speed ?? 0) }
+        if overlay { hud.show(action, level, message) }
         clear?.cancel()
         let work = DispatchWorkItem { [weak self] in
             self?.feedback = nil
@@ -225,8 +269,21 @@ struct SettingsView: View {
                     Toggle("Top edge", isOn: $model.map.top)
                     Toggle("Bottom edge", isOn: $model.map.bottom)
                 }.toggleStyle(.checkbox)
-                Text("Slide left to rewind or right to fast-forward while media plays.")
-                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                if model.map.top || model.map.bottom {
+                    HStack {
+                        Text(model.accessibility ? "Slide left or right with QQ Music or a Bilibili video in front."
+                             : "Allow Accessibility to seek in QQ Music and Bilibili.")
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        if !model.accessibility {
+                            Button("Accessibility…", action: model.requestAccessibility)
+                        }
+                    }
+                    .onAppear { model.accessibility = AXIsProcessTrusted() }
+                    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                        model.accessibility = AXIsProcessTrusted()
+                    }
+                }
                 Divider()
                 slider("Edge width", $model.map.width, 0.04...0.15, 0.01, String(format: "%.0f%%", model.map.width * 100))
                 slider("Sensitivity", $model.map.sensitivity, 0.5...2, 0.05, String(format: "%.2f×", model.map.sensitivity))

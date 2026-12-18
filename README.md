@@ -11,13 +11,23 @@ A small macOS menu bar app for one-finger edge gestures on MacBook and Magic Tra
 | Left edge | Brighten | Dim |
 | Right edge | Raise volume | Lower volume |
 
-During playback, slide one finger along the **top or bottom edge**. Go right to seek forward or left to rewind. At the default sensitivity, moving 10% of the trackpad width changes the position by six seconds. The overlay shows the requested time and total duration. At corners, the initial swipe direction selects the control.
+## Seek playback
 
-Both playback edges are enabled by default. Turn either off under **Seek playback**. Seeking requires an active macOS Now Playing session with a known position and duration. Paused media and identified live streams are ignored. Some players and websites ignore system seek requests even when they report a timeline.
+Slide one finger along the **top or bottom edge**. Go right to seek forward and left to rewind. Both edges are on by default. Turn either off under **Seek playback**. At corners, the initial swipe direction selects the control.
+
+**QQ Music and Bilibili setup** — Move the app to Applications, open its settings and click **Accessibility…**. If you trust the app, enable DynamicTouchPad in **System Settings → Privacy & Security → Accessibility**. This is a broad macOS permission for controlling apps. It is optional for brightness, volume and the system timeline. After changing permissions or replacing an ad hoc build, you may need to reopen the app and grant access again.
+
+| Player | How to use it |
+| --- | --- |
+| QQ Music for Mac | Keep QQ Music in front. Swipes send its default ⇧⌘← or ⇧⌘→ shortcut. |
+| Bilibili in Edge, Chrome or Safari | Keep a video or episode page in front. Click the player first if the search bar or comment box has focus. Swipes send ← or →. The page must expose its URL through Accessibility. |
+| Other players | The system Now Playing interface must report active playback, elapsed time and duration, and the player must accept system seek commands. |
+
+A short swipe sends one shortcut. Slide farther to repeat at a limited rate. The two tested players normally skip about five seconds at a time. The overlay shows the command sent. The player controls the actual step and whether it accepts a seek when paused. No shortcuts are sent to other sites, background apps or text fields. For system timeline seeks, the overlay shows the requested time and duration. At default sensitivity a 10% swipe requests six seconds.
 
 ## Install and use
 
-1. Download the ZIP and matching SHA-256 file. In their folder, run `shasum -a 256 -c DynamicTouchPad-0.3.0-universal.zip.sha256`.
+1. Download the ZIP and matching SHA-256 file. In their folder, run `shasum -a 256 -c DynamicTouchPad-0.3.1-universal.zip.sha256`.
 2. Unzip and drag DynamicTouchPad.app to Applications. The build is ad hoc signed and has no Apple notarization. If macOS blocks opening, review [Apple’s guidance](https://support.apple.com/en-us/102445) and only proceed if you trust the source. You can also build locally.
 3. Open the app and slide one finger along an edge within the outer 8% of the trackpad. Begin at the edge. A swipe from the center, a click-drag or a second finger cancels recognition. Normal macOS cursor movement still applies.
 4. Click **Done** to keep it running. Use the menu bar to open Settings or About, pause or resume gestures, or quit. With the icon hidden, open DynamicTouchPad again from Applications or Spotlight.
@@ -40,7 +50,7 @@ Update checks are manual and run only when you click the button. The app makes a
 - Use the refresh button after attaching or reconnecting a Magic Trackpad or changing audio devices. The app also reconnects on wake. Haptics require compatible hardware and macOS feedback settings.
 - Brightness targets the active built-in panel, falling back to the primary display with the lid closed. Hardware dimming stops at 5%. When the display cannot report brightness, **Software dimming** uses a click-through shade over the primary screen down to 25% visibility. This leaves the backlight unchanged and may appear in screen captures. Raise brightness to full (up by default, down with **Reverse vertical swipes**), pause or quit to clear it.
 - Volume uses the default Core Audio output and preserves mute. Fixed-volume devices such as some HDMI outputs may show **Unavailable**.
-- The app uses private MultitouchSupport, MediaRemote and DisplayServices interfaces. macOS updates can break these interfaces. Touch and playback data are processed in memory. The app has no analytics or gesture history; its only network access is the manual update check described above.
+- The app uses private MultitouchSupport, MediaRemote and DisplayServices interfaces. macOS updates can break these interfaces. The shortcut integration checks the foreground app, focused control and, for supported browsers, the focused page URL. It does not read typed text or store browsing history. Touch and playback data are processed in memory. The app has no analytics or gesture history; its only network access is the manual update check described above.
 
 ## Build and test
 
@@ -54,7 +64,7 @@ open dist
 
 The tests exercise raw frame decoding, gesture cancellation, direction, sensitivity, level limits, corner selection, playback seeking, speed-dependent per-device haptics, login-item behavior, version ordering, release-URL validation, update outcome checks, request construction and About-window state transitions. The build script compiles both architectures, signs the bundle, creates a ZIP, checks the extracted signature and writes a SHA-256 file. No third-party dependencies are needed.
 
-For a hardware smoke test, try short swipes on each side, then a center-to-edge swipe and two-finger scroll. During playback try both horizontal edges and compare slow and fast swipes. Check pause and resume, turn off haptic feedback, and hide the icon. Reopen the app and confirm the settings persist. Open About to confirm the version number and run **Check for Updates…**.
+For a hardware smoke test, try short swipes on each side, then a center-to-edge swipe and two-finger scroll. Play a QQ Music track, then a Bilibili video in Edge. Test both horizontal edges in each direction and check the player timer. Focus a search field and confirm a swipe sends no shortcut. Compare slow and fast swipes. Check pause and resume, turn off haptic feedback, and hide the icon. Reopen the app and confirm the settings persist. Open About to confirm the version number and run **Check for Updates…**.
 
 Pushing a change to `Info.plist` on `main`, or manually running the **Package macOS app** workflow on `main`, runs the tests, builds the app and creates a `v<version>` GitHub Release with the universal ZIP and its SHA-256 file. Publishing fails if that version’s release already exists.
 

@@ -268,4 +268,56 @@ _ = paused.move(5)
 player.item = nil
 paused.flush()
 expect(player.commands == [0, 8, 11])
+
+// Real players can be active while macOS reports no current item. Exercise
+// the same device frames as a gesture without posting any keyboard events.
+let videoURL = URL(string: "https://www.bilibili.com/video/BV1mD421M7b7/?p=2")!
+let qqID = "com.tencent.QQMusicMac"
+let edgeID = "com.microsoft.edgemac"
+func route(_ bundle: String, _ role: String, _ url: URL? = nil, editable: Bool = false) -> PlayerShortcut? {
+    PlayerShortcut.resolve(bundle: bundle, role: role, page: url, editable: editable)
+}
+expect(route(qqID, "AXWindow") == .qqMusic)
+expect(route(qqID, "AXWebArea") == .qqMusic)
+expect(route(qqID, "AXTextField") == nil)
+expect(route(qqID, "AXGroup", editable: true) == nil)
+expect(route("com.tencent.qq", "AXWindow") == nil)
+expect(route(edgeID, "AXWebArea", videoURL) == .bilibili)
+expect(route("com.google.Chrome", "AXButton", videoURL) == .bilibili)
+expect(route("com.apple.Safari", "AXGroup", URL(string: "https://www.bilibili.com/bangumi/play/ep123")) == .bilibili)
+expect(route(edgeID, "AXTextArea", videoURL) == nil)
+expect(route(edgeID, "AXTextField", videoURL) == nil)
+expect(route(edgeID, "AXWebArea", videoURL, editable: true) == nil)
+expect(route(edgeID, "AXWebArea") == nil)
+expect(route("org.other", "AXWebArea", videoURL) == nil)
+for url in ["https://www.bilibili.com/", "https://www.bilibili.com/video/",
+            "https://live.bilibili.com/123", "https://www.bilibili.com.example.org/video/BV111",
+            "https://www.bilibili.com@other.org/video/BV111", "https://example.com/?url=bilibili.com/video/BV111",
+            "http://www.bilibili.com/video/BV111"] {
+    expect(route(edgeID, "AXWebArea", URL(string: url)) == nil)
+}
+expect(PlayerShortcut.qqMusic.flags == [.maskCommand, .maskShift])
+expect(PlayerShortcut.bilibili.flags.isEmpty)
+let qq = ShortcutTarget(player: .qqMusic, pid: 3, page: nil)
+let bili = ShortcutTarget(player: .bilibili, pid: 4, page: videoURL)
+for target in [qq, bili] {
+    var focus: ShortcutTarget? = target
+    var commands = [Bool]()
+    let native = ShortcutSession(target: target, current: { focus }, send: { commands.append($0); return true })
+    let steps = swipe([top, forward, top, .lifted, bottom, back])
+    expect(native.move(steps[0].steps, now: 1) != nil)
+    expect(native.move(steps[1].steps, now: 1.01) == nil)
+    expect(native.move(steps[2].steps, now: 2) != nil)
+    expect(commands == [true, false])
+    focus = nil
+    expect(native.move(8, now: 3) == nil)
+    focus = target
+    expect(native.move(8, now: 4) == nil)
+    expect(commands == [true, false])
+}
+let changedTab = ShortcutTarget(player: .bilibili, pid: 4, page: URL(string: "https://www.bilibili.com/video/BV2"))
+let switched = ShortcutSession(target: bili, current: { changedTab }, send: { _ in fatalError("Wrong tab") })
+expect(switched.move(5, now: 1) == nil)
+let denied = ShortcutSession(target: qq, current: { qq }, send: { _ in false })
+expect(denied.move(5, now: 1) == nil)
 print("\(checks) checks passed")
