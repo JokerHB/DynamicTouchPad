@@ -175,6 +175,7 @@ extension Action {
 
 struct SettingsView: View {
     @ObservedObject var model: Settings
+    var onAbout: () -> Void = {}
     private var status: String {
         if !model.enabled { return "Gestures paused" }
         return model.connected ? Trackpad.shared.names.joined(separator: " + ") : "No trackpad connected"
@@ -248,6 +249,7 @@ struct SettingsView: View {
             HStack {
                 Text("Reopen DynamicTouchPad to return to settings.").font(.callout).foregroundStyle(.secondary)
                 Spacer()
+                Button("About") { onAbout() }
                 Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
                 Button("Done") { NSApp.keyWindow?.close() }.keyboardShortcut(.defaultAction)
             }

@@ -117,6 +117,83 @@ expect(!LoginItem.isLoginLaunch(nil))
 expect(!LoginItem.isLoginLaunch(openEvent))
 openEvent.setParam(NSAppleEventDescriptor(enumCode: keyAELaunchedAsLogInItem), forKeyword: keyAEPropData)
 expect(LoginItem.isLoginLaunch(openEvent))
+
+// Version ordering and validation, without contacting GitHub.
+expect(AppVersion("v0.3.0")?.description == "0.3.0")
+expect(AppVersion("v0.3.0") == AppVersion("0.3"))
+expect(AppVersion("0.10.0")! > AppVersion("0.9.9")!)
+expect(AppVersion("1.0.0")! > AppVersion("0.99.99")!)
+expect(AppVersion("") == nil)
+expect(AppVersion("v0.3.0-beta") == nil)
+expect(AppVersion("1.2.3.4") == nil)
+
+let newerURL = URL(string: "https://github.com/JokerHB/DynamicTouchPad/releases/tag/v0.3.1")!
+let newerRelease = try? UpdateChecker.release(from: newerURL)
+expect(newerRelease?.version == AppVersion("0.3.1"))
+expect(newerRelease?.pageURL == newerURL)
+if let newer = newerRelease {
+    expect((try? UpdateChecker.outcome(currentVersion: "0.3.0", release: newer)) == .available(newer))
+    expect((try? UpdateChecker.outcome(currentVersion: "0.3.1", release: newer)) == .upToDate)
+    expect((try? UpdateChecker.outcome(currentVersion: "0.4.0", release: newer)) == .upToDate)
+    expect((try? UpdateChecker.outcome(currentVersion: "dev", release: newer)) == nil)
+    var versionError: UpdateError?
+    do {
+        _ = try UpdateChecker.outcome(currentVersion: "dev", release: newer)
+    } catch {
+        versionError = error as? UpdateError
+    }
+    expect(versionError == .invalidVersion)
+}
+let badUpdateURLs = [
+    "http://github.com/JokerHB/DynamicTouchPad/releases/tag/v0.3.1",
+    "https://example.com/JokerHB/DynamicTouchPad/releases/tag/v0.3.1",
+    "https://github.com/SomeoneElse/DynamicTouchPad/releases/tag/v0.3.1",
+    "https://github.com/JokerHB/DynamicTouchPad/releases/tag/latest",
+    "https://github.com/JokerHB/DynamicTouchPad/releases/tag/v0.3.1/files"
+]
+for bad in badUpdateURLs {
+    expect((try? UpdateChecker.release(from: URL(string: bad)!)) == nil)
+}
+let noReleasePage = URL(string: "https://github.com/JokerHB/DynamicTouchPad/releases")!
+var noReleaseError: UpdateError?
+do {
+    _ = try UpdateChecker.release(from: noReleasePage)
+} catch {
+    noReleaseError = error as? UpdateError
+}
+expect(noReleaseError == .noRelease)
+let updateRequest = UpdateChecker.request(currentVersion: "0.3.0")
+expect(updateRequest.url == UpdateChecker.latestReleasePage)
+expect(updateRequest.httpMethod == "HEAD")
+expect(!updateRequest.httpShouldHandleCookies)
+expect(updateRequest.value(forHTTPHeaderField: "User-Agent") == "DynamicTouchPad/0.3.0")
+expect(UpdateChecker.session.configuration.httpCookieStorage == nil)
+expect(!UpdateChecker.session.configuration.httpShouldSetCookies)
+
+// Exercise the About window's update states without contacting GitHub.
+var updateCompletion: ((Result<UpdateOutcome, UpdateError>) -> Void)?
+var updateChecks = 0
+let about = AboutModel(version: "0.3.0", build: "6") { _, completion in
+    updateChecks += 1
+    updateCompletion = completion
+    return nil
+}
+expect(about.version == "0.3.0" && about.build == "6" && about.state == .idle)
+about.checkForUpdates()
+about.checkForUpdates()
+expect(updateChecks == 1 && about.state == .checking)
+updateCompletion?(.success(.upToDate))
+expect(about.state == .upToDate)
+about.checkForUpdates()
+about.checkForUpdates()
+expect(updateChecks == 2 && about.state == .checking)
+updateCompletion?(.failure(.network))
+expect(about.state == .failed(message: UpdateError.network.message))
+about.checkForUpdates()
+expect(updateChecks == 3 && about.state == .checking)
+updateCompletion?(.success(.available(newerRelease!)))
+expect(about.state == .available(version: "0.3.1", pageURL: newerURL))
+
 // The vertical direction preference must never invert a playback timeline.
 let top = Frame.finger(4, 0.45, 0.96)
 let forward = Frame.finger(4, 0.55, 0.96)

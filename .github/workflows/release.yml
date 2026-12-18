@@ -45,5 +45,5 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "DynamicTouchPad $version" \
-            --notes "Swipe right or left on the top or bottom edge to seek in compatible Now Playing apps. Each edge can be disabled independently. Faster swipes produce more frequent haptic ticks on the trackpad in use. For macOS 13 or newer on Apple silicon or Intel. Unzip and move the app to Applications. Ad hoc signed and unnotarized. See README for compatibility and verification." \
+            --notes "Adds an About window with the installed version, build number and a manual Check for Updates action. The app contacts GitHub only when you click it, then links to the release page when a newer version is available. Includes brightness, volume and playback edge gestures. For macOS 13 or newer on Apple silicon or Intel. Unzip and move the app to Applications. Ad hoc signed and unnotarized. See README for compatibility and verification." \
             *.zip *.sha256
