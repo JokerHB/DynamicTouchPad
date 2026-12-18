@@ -1,10 +1,14 @@
-enum Action: String, CaseIterable {
-    case brightness = "Brightness", volume = "Volume", off = "Off"
+import Foundation
+
+enum Action: String {
+    case brightness = "Brightness", volume = "Volume", off = "Off", seek = "Playback"
+    static let vertical: [Action] = [.brightness, .volume, .off]
 
     var symbol: String {
         switch self {
         case .brightness: return "sun.max.fill"
         case .volume: return "speaker.wave.2.fill"
+        case .seek: return "play.fill"
         case .off: return "minus"
         }
     }
@@ -23,6 +27,8 @@ struct Mapping {
     var width = 0.08
     var sensitivity = 1.25
     var inverted = false
+    var top = true
+    var bottom = true
 }
 
 enum Frame {
@@ -33,26 +39,32 @@ enum Frame {
 struct Change: Equatable {
     let action: Action
     let steps: Int
-    let left: Bool
 }
 
 struct Gesture {
     private struct Stroke {
         let id: Int32
-        let left: Bool
-        let startX: Double
-        var anchor: Double
-        var started = false
+        let x: Double
+        let y: Double
+        let vertical: Action
+        let horizontal: Bool
+        var action: Action?
+        var anchor = 0.0
+        var lastPosition = 0.0
+        var lastTime: TimeInterval
     }
     private var stroke: Stroke?
     private var blocked = false
+    private(set) var speed = 0.0
+    var seeking: Bool { stroke?.action == .seek }
 
     mutating func cancel() {
         stroke = nil
         blocked = true
     }
 
-    mutating func feed(_ frame: Frame, _ map: Mapping) -> Change? {
+    mutating func feed(_ frame: Frame, _ map: Mapping,
+                       now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Change? {
         switch frame {
         case .lifted:
             self = Gesture()
@@ -65,35 +77,44 @@ struct Gesture {
                 cancel()
                 return nil
             }
-            let left = x < 0.5
-            let action = left ? map.left : map.right
-            let distance = left ? x : 1 - x
             guard var s = stroke else {
-                if distance <= map.width && action != .off {
-                    stroke = Stroke(id: id, left: left, startX: x, anchor: y)
-                } else {
+                let side = x <= map.width ? map.left : (1 - x <= map.width ? map.right : .off)
+                let horizontal = (map.bottom && y <= map.width) || (map.top && 1 - y <= map.width)
+                guard side != .off || horizontal else { cancel(); return nil }
+                stroke = Stroke(id: id, x: x, y: y, vertical: side, horizontal: horizontal, lastTime: now)
+                return nil
+            }
+            guard id == s.id else { cancel(); return nil }
+            if s.action == nil {
+                // At corners either edge can win. Lock once, until the finger lifts.
+                let dx = abs(x - s.x), dy = abs(y - s.y)
+                if (dx > 0.025 && dx > dy && !s.horizontal) ||
+                   (dy > 0.025 && dy > dx && s.vertical == .off) {
                     cancel()
+                    return nil
                 }
-                return nil
+                guard max(dx, dy) >= 0.035 else { return nil }
+                guard max(dx, dy) > 1.5 * min(dx, dy) else { cancel(); return nil }
+                s.action = dx > dy ? .seek : s.vertical
+                s.anchor = dx > dy ? s.x : s.y
+                s.lastPosition = s.anchor
             }
-            let dy = y - s.anchor
-            guard id == s.id, left == s.left, distance <= map.width + 0.025,
-                  action != .off, abs(dy) < 0.25 else {
-                cancel()
-                return nil
-            }
-            if !s.started {
-                let dx = abs(x - s.startX)
-                if dx > 0.025 && dx > abs(dy) { cancel(); return nil }
-                guard abs(dy) >= 0.035, abs(dy) > dx * 1.5 else { return nil }
-                s.started = true
-            }
-            let scale = 32 * min(2, max(0.5, map.sensitivity))
-            let steps = Int(dy * scale + (dy > 0 ? 1e-6 : -1e-6))
-            guard steps != 0 else { return nil }
+            guard let action = s.action else { return nil }
+            let horizontal = action == .seek
+            let position = horizontal ? x : y
+            let distance = horizontal ? (s.y < 0.5 ? y : 1 - y) : (s.x < 0.5 ? x : 1 - x)
+            let delta = position - s.anchor
+            guard distance <= map.width + 0.025, abs(delta) < 0.25 else { cancel(); return nil }
+            // At the default sensitivity a full-width swipe spans 60 seconds.
+            let scale = (horizontal ? 48.0 : 32.0) * min(2, max(0.5, map.sensitivity))
+            let steps = Int(delta * scale + (delta > 0 ? 1e-6 : -1e-6))
+            guard steps != 0 else { stroke = s; return nil }
+            speed = abs(position - s.lastPosition) / max(0.001, now - s.lastTime)
+            s.lastPosition = position
+            s.lastTime = now
             s.anchor += Double(steps) / scale
             stroke = s
-            return Change(action: action, steps: map.inverted ? -steps : steps, left: left)
+            return Change(action: action, steps: !horizontal && map.inverted ? -steps : steps)
         }
     }
 }

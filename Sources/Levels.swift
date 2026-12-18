@@ -11,7 +11,7 @@ enum Levels {
         switch action {
         case .brightness: return brightness(steps)
         case .volume: return volume(steps)
-        case .off: return nil
+        case .off, .seek: return nil
         }
     }
 

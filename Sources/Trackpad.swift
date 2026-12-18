@@ -18,11 +18,12 @@ func decode(_ data: UnsafeRawPointer?, count: Int32) -> Frame {
 }
 
 private let receive: Callback = { device, data, count, _, _ in
+    let time = ProcessInfo.processInfo.systemUptime
     let frame = decode(data, count: count)
     let key = UInt(bitPattern: device)
     DispatchQueue.main.async {
         let pad = Trackpad.shared
-        if pad.active.contains(key) { pad.onFrame?(key, frame) }
+        if pad.active.contains(key) { pad.onFrame?(key, frame, time) }
     }
     return 0
 }
@@ -39,9 +40,11 @@ struct HapticRouter {
     }
 
     @discardableResult
-    mutating func tick(_ key: UInt, enabled: Bool, now: TimeInterval) -> Bool {
+    mutating func tick(_ key: UInt, enabled: Bool, now: TimeInterval, speed: Double = 0) -> Bool {
         guard enabled, let pulse = sinks[key] else { return false }
-        if let last = lastTick[key], now - last < 0.075 { return false }
+        // Speed is measured in trackpad lengths per second. Keep pulses distinct.
+        let interval = max(0.025, 0.105 / (1 + 1.6 * speed))
+        if let last = lastTick[key], now - last < interval { return false }
         lastTick[key] = now
         return pulse()
     }
@@ -77,7 +80,7 @@ private final class Actuator {
 
 final class Trackpad {
     static let shared = Trackpad()
-    var onFrame: ((UInt, Frame) -> Void)?
+    var onFrame: ((UInt, Frame, TimeInterval) -> Void)?
     fileprivate var active = Set<UInt>()
     private(set) var names = [String]()
     private var haptics = HapticRouter()
@@ -85,8 +88,8 @@ final class Trackpad {
     var internalFallback: (() -> Void)?
 
     @discardableResult
-    func tick(_ key: UInt, enabled: Bool) -> Bool {
-        haptics.tick(key, enabled: enabled, now: ProcessInfo.processInfo.systemUptime)
+    func tick(_ key: UInt, enabled: Bool, speed: Double = 0) -> Bool {
+        haptics.tick(key, enabled: enabled, now: ProcessInfo.processInfo.systemUptime, speed: speed)
     }
 
     private var devices: CFArray?

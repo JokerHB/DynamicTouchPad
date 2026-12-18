@@ -7,6 +7,7 @@ final class Settings: ObservableObject {
         didSet {
             save()
             gestures.removeAll()
+            sessions.removeAll()
             if map.left != .brightness && map.right != .brightness { Dimming.shared.reset() }
         }
     }
@@ -20,6 +21,8 @@ final class Settings: ObservableObject {
         unavailable = Set([Action.brightness, .volume].filter { Levels.apply($0) == nil })
     }
     var updateIcon: (() -> Void)?
+    private lazy var player = NowPlaying()
+    private var sessions = [UInt: ScrubSession]()
     private var gestures = [UInt: Gesture]()
     @Published private(set) var testResult: String?
 
@@ -35,20 +38,21 @@ final class Settings: ObservableObject {
     init() {
         let d = UserDefaults.standard
         d.register(defaults: ["enabled": true, "haptics": true, "icon": true, "overlay": true,
-                              "width": 0.08, "sensitivity": 1.25])
+                              "top": true, "bottom": true, "width": 0.08, "sensitivity": 1.25])
         enabled = d.bool(forKey: "enabled")
         haptics = d.bool(forKey: "haptics")
         icon = d.bool(forKey: "icon")
         overlay = d.bool(forKey: "overlay")
-        map = Mapping(left: Action(rawValue: d.string(forKey: "left") ?? "") ?? .brightness,
-                      right: Action(rawValue: d.string(forKey: "right") ?? "") ?? .volume,
+        map = Mapping(left: Action.vertical.first { $0.rawValue == d.string(forKey: "left") } ?? .brightness,
+                      right: Action.vertical.first { $0.rawValue == d.string(forKey: "right") } ?? .volume,
                       width: min(0.15, max(0.04, d.double(forKey: "width"))),
                       sensitivity: min(2, max(0.5, d.double(forKey: "sensitivity"))),
-                      inverted: d.bool(forKey: "inverted"))
+                      inverted: d.bool(forKey: "inverted"),
+                      top: d.bool(forKey: "top"), bottom: d.bool(forKey: "bottom"))
         Trackpad.shared.internalFallback = {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
-        Trackpad.shared.onFrame = { [weak self] in self?.handle($0, $1) }
+        Trackpad.shared.onFrame = { [weak self] in self?.handle($0, $1, $2) }
     }
 
     private func save() {
@@ -59,6 +63,8 @@ final class Settings: ObservableObject {
         d.set(overlay, forKey: "overlay")
         d.set(map.left.rawValue, forKey: "left")
         d.set(map.right.rawValue, forKey: "right")
+        d.set(map.top, forKey: "top")
+        d.set(map.bottom, forKey: "bottom")
         d.set(map.width, forKey: "width")
         d.set(map.sensitivity, forKey: "sensitivity")
         d.set(map.inverted, forKey: "inverted")
@@ -72,23 +78,44 @@ final class Settings: ObservableObject {
     @objc func connect() {
         testResult = nil
         Dimming.shared.reset()
-        gestures = [UInt: Gesture]()
+        gestures.removeAll()
+        sessions.removeAll()
         if enabled { connected = Trackpad.shared.start() }
         else { Trackpad.shared.stop(); connected = false }
         checkLevels()
         updateIcon?()
     }
 
-    private func handle(_ key: UInt, _ frame: Frame) {
+    private func handle(_ key: UInt, _ frame: Frame, _ time: TimeInterval) {
         guard enabled && connected else { return }
-        if NSEvent.pressedMouseButtons != 0 { gestures[key, default: Gesture()].cancel(); return }
-        guard let change = gestures[key, default: Gesture()].feed(frame, map) else { return }
-        let dim = change.action == .brightness && unavailable.contains(.brightness)
-        let level = dim ? Dimming.shared.adjust(steps: change.steps) : Levels.apply(change.action, steps: change.steps)
-        let message = (dim ? "Software brightness" : change.action.rawValue) + (level.map { " \(Int(($0 * 100).rounded()))%" } ?? " unavailable")
+        let dragging = NSEvent.pressedMouseButtons != 0
+        if case .lifted = frame {
+            if !dragging { sessions[key]?.flush() }
+            sessions[key] = nil
+            gestures[key] = nil
+            return
+        }
+        let change = gestures[key, default: Gesture()].feed(dragging ? .multiple : frame, map, now: time)
+        guard let change else {
+            if gestures[key]?.seeking != true { sessions[key] = nil }
+            return
+        }
+        let level: Float?
+        let message: String
+        if change.action == .seek {
+            let session = sessions[key] ?? ScrubSession(player: player)
+            sessions[key] = session
+            guard let position = session.move(change.steps) else { return }
+            level = Float(position.seconds / position.duration)
+            message = position.label
+        } else {
+            let dim = change.action == .brightness && unavailable.contains(.brightness)
+            level = dim ? Dimming.shared.adjust(steps: change.steps) : Levels.apply(change.action, steps: change.steps)
+            message = (dim ? "Software brightness" : change.action.rawValue) + (level.map { " \(Int(($0 * 100).rounded()))%" } ?? " unavailable")
+        }
         feedback = message
         if overlay { hud.show(change.action, level, message) }
-        if level != nil { Trackpad.shared.tick(key, enabled: haptics) }
+        if level != nil { Trackpad.shared.tick(key, enabled: haptics, speed: gestures[key]?.speed ?? 0) }
         clear?.cancel()
         let work = DispatchWorkItem { [weak self] in
             self?.feedback = nil
@@ -116,7 +143,12 @@ private final class HUD {
         guard let screen = NSScreen.main?.visibleFrame else { return }
         let view = HStack(spacing: 12) {
             Image(systemName: action.symbol).foregroundStyle(action.tint)
-            if let level {
+            if action == .seek, let level {
+                VStack(spacing: 3) {
+                    Text(message).monospacedDigit()
+                    ProgressView(value: level).tint(action.tint)
+                }.frame(width: 166)
+            } else if let level {
                 ProgressView(value: level).tint(action.tint).frame(width: 108)
                 Text("\(Int((level * 100).rounded()))%").monospacedDigit()
             } else { Text(message) }
@@ -135,6 +167,7 @@ extension Action {
         switch self {
         case .brightness: return .orange
         case .volume: return .teal
+        case .seek: return .indigo
         case .off: return .secondary
         }
     }
@@ -148,7 +181,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Edge gestures").font(.title.bold())
@@ -168,6 +201,11 @@ struct SettingsView: View {
                 edge("Left edge", $model.map.left)
                 ZStack {
                     RoundedRectangle(cornerRadius: 13).fill(.primary.opacity(0.045))
+                    VStack(spacing: 0) {
+                        timeline(model.map.top)
+                        Spacer()
+                        timeline(model.map.bottom)
+                    }
                     HStack(spacing: 0) {
                         strip(model.map.left)
                         Spacer()
@@ -179,14 +217,22 @@ struct SettingsView: View {
                     .overlay(RoundedRectangle(cornerRadius: 13).stroke(.primary.opacity(0.16)))
                 edge("Right edge", $model.map.right)
             }
-            Text(model.map.inverted ? "Start at an edge and slide one finger down to increase." :
-                 "Start at an edge and slide one finger up to increase.").foregroundStyle(.secondary)
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
+                HStack {
+                    Label("Seek playback", systemImage: "arrow.left.and.right").foregroundStyle(Action.seek.tint)
+                    Spacer()
+                    Toggle("Top edge", isOn: $model.map.top)
+                    Toggle("Bottom edge", isOn: $model.map.bottom)
+                }.toggleStyle(.checkbox)
+                Text("Slide left to rewind or right to fast-forward while media plays.")
+                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                Divider()
                 slider("Edge width", $model.map.width, 0.04...0.15, 0.01, String(format: "%.0f%%", model.map.width * 100))
                 slider("Sensitivity", $model.map.sensitivity, 0.5...2, 0.05, String(format: "%.2f×", model.map.sensitivity))
                 Divider()
-                Toggle("Reverse swipe direction", isOn: $model.map.inverted)
+                Toggle("Reverse vertical swipes", isOn: $model.map.inverted)
                 Toggle("Haptic feedback", isOn: $model.haptics)
+                    .help("Faster swipes produce more frequent ticks.")
                 if model.connected && !Trackpad.shared.externalKeys.isEmpty && model.haptics {
                     HStack {
                         Button("Test Magic Trackpad") { model.testExternal() }
@@ -208,6 +254,13 @@ struct SettingsView: View {
         }.padding(24).frame(width: 520).fixedSize(horizontal: false, vertical: true)
     }
 
+    private func timeline(_ enabled: Bool) -> some View {
+        let color = enabled ? Action.seek.tint : .secondary
+        return color.opacity(0.18)
+            .frame(width: 178 - 2 * (178 * model.map.width + 5), height: 112 * model.map.width + 6)
+            .overlay(Image(systemName: "arrow.left.and.right").foregroundStyle(color))
+    }
+
     private func strip(_ action: Action) -> some View {
         action.tint.opacity(0.22).frame(width: 178 * model.map.width + 5)
             .overlay(Image(systemName: "arrow.up.and.down").foregroundStyle(action.tint))
@@ -218,7 +271,7 @@ struct SettingsView: View {
             Image(systemName: binding.wrappedValue.symbol).font(.title2).foregroundStyle(binding.wrappedValue.tint)
             Text(title).fontWeight(.medium)
             Picker(title, selection: binding) {
-                ForEach(Action.allCases, id: \.self) { Text($0.rawValue) }
+                ForEach(Action.vertical, id: \.self) { Text($0.rawValue) }
             }.labelsHidden()
             if model.unavailable.contains(binding.wrappedValue) {
                 Text(binding.wrappedValue == .brightness ? "Software dimming" : "Unavailable").font(.caption).foregroundStyle(.secondary)
