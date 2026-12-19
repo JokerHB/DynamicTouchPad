@@ -68,7 +68,7 @@ struct AboutView: View {
             VStack(spacing: 4) {
                 Text("DynamicTouchPad").font(.title2.bold())
                 Text(versionText).font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                Text("Edge gestures for brightness, volume and playback.")
+                Text("Edge gestures for brightness and volume.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Divider()

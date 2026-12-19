@@ -2,24 +2,15 @@ import SwiftUI
 
 final class Settings: ObservableObject {
     let loginItem = LoginItem()
-    @Published var accessibility = AXIsProcessTrusted()
     private var loading = true
     private let defaults: UserDefaults
 
-    func requestAccessibility() {
-        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        accessibility = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
-        if !accessibility, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
-    }
     @Published var enabled = true { didSet { guard !loading else { return }; save(); connect() } }
     @Published var map = Mapping() {
         didSet {
             guard !loading else { return }
             save()
             gestures.removeAll()
-            sessions.removeAll()
             if map.left != .brightness && map.right != .brightness { Dimming.shared.reset() }
         }
     }
@@ -33,13 +24,6 @@ final class Settings: ObservableObject {
         unavailable = Set([Action.brightness, .volume].filter { Levels.apply($0) == nil })
     }
     var updateIcon: (() -> Void)?
-    private lazy var player = NowPlaying()
-    private enum SeekSession {
-        case timeline(ScrubSession)
-        case shortcut(ShortcutSession)
-        case unavailable
-    }
-    private var sessions = [UInt: SeekSession]()
     private var gestures = [UInt: Gesture]()
     @Published private(set) var testResult: String?
 
@@ -56,7 +40,6 @@ final class Settings: ObservableObject {
         self.defaults = defaults
         let d = defaults
         d.register(defaults: ["enabled": true, "haptics": true, "icon": true, "overlay": true,
-                              "top": true, "bottom": true, "dragTimeline": true,
                               "width": 0.08, "sensitivity": 1.25])
         enabled = d.bool(forKey: "enabled")
         haptics = d.bool(forKey: "haptics")
@@ -66,9 +49,7 @@ final class Settings: ObservableObject {
                       right: Action.vertical.first { $0.rawValue == d.string(forKey: "right") } ?? .volume,
                       width: min(0.15, max(0.04, d.double(forKey: "width"))),
                       sensitivity: min(2, max(0.5, d.double(forKey: "sensitivity"))),
-                      inverted: d.bool(forKey: "inverted"),
-                      top: d.bool(forKey: "top"), bottom: d.bool(forKey: "bottom"),
-                      dragTimeline: d.bool(forKey: "dragTimeline"))
+                      inverted: d.bool(forKey: "inverted"))
         Trackpad.shared.internalFallback = {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
@@ -84,9 +65,6 @@ final class Settings: ObservableObject {
         d.set(overlay, forKey: "overlay")
         d.set(map.left.rawValue, forKey: "left")
         d.set(map.right.rawValue, forKey: "right")
-        d.set(map.top, forKey: "top")
-        d.set(map.bottom, forKey: "bottom")
-        d.set(map.dragTimeline, forKey: "dragTimeline")
         d.set(map.width, forKey: "width")
         d.set(map.sensitivity, forKey: "sensitivity")
         d.set(map.inverted, forKey: "inverted")
@@ -101,7 +79,6 @@ final class Settings: ObservableObject {
         testResult = nil
         Dimming.shared.reset()
         gestures.removeAll()
-        sessions.removeAll()
         if enabled { connected = Trackpad.shared.start() }
         else { Trackpad.shared.stop(); connected = false }
         checkLevels()
@@ -112,55 +89,16 @@ final class Settings: ObservableObject {
         guard enabled && connected else { return }
         let dragging = NSEvent.pressedMouseButtons != 0
         if case .lifted = frame {
-            if !dragging, case let .timeline(session) = sessions[key] { session.flush() }
-            sessions[key] = nil
             gestures[key] = nil
             return
         }
         let change = gestures[key, default: Gesture()].feed(dragging ? .multiple : frame, map, now: time)
-        guard let change else {
-            if gestures[key]?.seeking != true { sessions[key] = nil }
-            return
-        }
-        let level: Float?
-        let message: String
-        if change.action == .seek {
-            if sessions[key] == nil {
-                if let target = ShortcutTarget.current() {
-                    sessions[key] = .shortcut(ShortcutSession(target: target))
-                } else {
-                    let session = ScrubSession(player: player)
-                    if session.available {
-                        sessions[key] = .timeline(session)
-                    } else {
-                        sessions[key] = .unavailable
-                        let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
-                        let supported = PlayerShortcut.browsers.contains(bundle) || bundle == PlayerShortcut.qqID
-                        let hint = supported && !AXIsProcessTrusted() ? "Allow Accessibility" : "No seek target"
-                        show(.seek, nil, hint)
-                        return
-                    }
-                }
-            }
-            switch sessions[key] {
-            case let .timeline(session):
-                guard let position = session.move(change) else { return }
-                level = Float(position.seconds / position.duration)
-                message = position.label
-            case let .shortcut(session):
-                guard let command = session.move(change.steps, now: time) else { return }
-                level = nil
-                message = command
-            case .unavailable, nil:
-                return
-            }
-        } else {
-            let dim = change.action == .brightness && unavailable.contains(.brightness)
-            level = dim ? Dimming.shared.adjust(steps: change.steps) : Levels.apply(change.action, steps: change.steps)
-            message = (dim ? "Software brightness" : change.action.rawValue) + (level.map { " \(Int(($0 * 100).rounded()))%" } ?? " unavailable")
-        }
+        guard let change else { return }
+        let dim = change.action == .brightness && unavailable.contains(.brightness)
+        let level = dim ? Dimming.shared.adjust(steps: change.steps) : Levels.apply(change.action, steps: change.steps)
+        let message = (dim ? "Software brightness" : change.action.rawValue) + (level.map { " \(Int(($0 * 100).rounded()))%" } ?? " unavailable")
         show(change.action, level, message)
-        if level != nil || change.action == .seek {
+        if level != nil {
             Trackpad.shared.tick(key, enabled: haptics, speed: gestures[key]?.speed ?? 0)
         }
     }
@@ -195,12 +133,7 @@ private final class HUD {
         guard let screen = NSScreen.main?.visibleFrame else { return }
         let view = HStack(spacing: 12) {
             Image(systemName: action.symbol).foregroundStyle(action.tint)
-            if action == .seek, let level {
-                VStack(spacing: 3) {
-                    Text(message).monospacedDigit()
-                    ProgressView(value: level).tint(action.tint)
-                }.frame(width: 166)
-            } else if let level {
+            if let level {
                 ProgressView(value: level).tint(action.tint).frame(width: 108)
                 Text("\(Int((level * 100).rounded()))%").monospacedDigit()
             } else { Text(message) }
@@ -219,7 +152,6 @@ extension Action {
         switch self {
         case .brightness: return .orange
         case .volume: return .teal
-        case .seek: return .indigo
         case .off: return .secondary
         }
     }
@@ -254,11 +186,6 @@ struct SettingsView: View {
                 edge("Left edge", $model.map.left)
                 ZStack {
                     RoundedRectangle(cornerRadius: 13).fill(.primary.opacity(0.045))
-                    VStack(spacing: 0) {
-                        timeline(model.map.top)
-                        Spacer()
-                        timeline(model.map.bottom)
-                    }
                     HStack(spacing: 0) {
                         strip(model.map.left)
                         Spacer()
@@ -271,39 +198,6 @@ struct SettingsView: View {
                 edge("Right edge", $model.map.right)
             }
             VStack(spacing: 10) {
-                HStack {
-                    Label("Seek playback", systemImage: "arrow.left.and.right").foregroundStyle(Action.seek.tint)
-                    Spacer()
-                    Toggle("Top edge", isOn: $model.map.top)
-                    Toggle("Bottom edge", isOn: $model.map.bottom)
-                }.toggleStyle(.checkbox)
-                if model.map.top || model.map.bottom {
-                    HStack {
-                        Text(model.accessibility ? "QQ Music and Bilibili use step shortcuts. Other supported players use the system timeline."
-                             : "QQ Music and Bilibili use step shortcuts; allow Accessibility to enable them.")
-                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        if !model.accessibility {
-                            Button("Accessibility…", action: model.requestAccessibility)
-                        }
-                    }
-                    .onAppear { model.accessibility = AXIsProcessTrusted() }
-                    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                        model.accessibility = AXIsProcessTrusted()
-                    }
-                    HStack {
-                        Toggle("Drag timeline", isOn: $model.map.dragTimeline)
-                            .toggleStyle(.checkbox)
-                            .help("Slide along the top or bottom edge to pick a position in the playback timeline. QQ Music and Bilibili keep their step shortcuts.")
-                        Spacer()
-                    }
-                    Text(model.map.dragTimeline
-                         ? "Slide to a point on the system timeline: left is the start, right is the end."
-                         : "Slide left or right to seek in steps; sensitivity controls how far a swipe moves.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                Divider()
                 slider("Edge width", $model.map.width, 0.04...0.15, 0.01, String(format: "%.0f%%", model.map.width * 100))
                 slider("Sensitivity", $model.map.sensitivity, 0.5...2, 0.05, String(format: "%.2f×", model.map.sensitivity))
                 Divider()
@@ -330,13 +224,6 @@ struct SettingsView: View {
                 Button("Done") { NSApp.keyWindow?.close() }.keyboardShortcut(.defaultAction)
             }
         }.padding(24).frame(width: 520).fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func timeline(_ enabled: Bool) -> some View {
-        let color = enabled ? Action.seek.tint : .secondary
-        return color.opacity(0.18)
-            .frame(width: 178 - 2 * (178 * model.map.width + 5), height: 112 * model.map.width + 6)
-            .overlay(Image(systemName: "arrow.left.and.right").foregroundStyle(color))
     }
 
     private func strip(_ action: Action) -> some View {

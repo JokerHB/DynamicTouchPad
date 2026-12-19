@@ -194,121 +194,41 @@ expect(updateChecks == 3 && about.state == .checking)
 updateCompletion?(.success(.available(newerRelease!)))
 expect(about.state == .available(version: "0.3.1", pageURL: newerURL))
 
-// Preferences must survive initialization and a restart, including existing
-// users whose stored values predate the Drag timeline setting.
+// Preferences must survive initialization and a restart.
 let settingsSuiteName = "DynamicTouchPad.tests.\(UUID().uuidString)"
 let settingsDefaults = UserDefaults(suiteName: settingsSuiteName)!
 settingsDefaults.removePersistentDomain(forName: settingsSuiteName)
 settingsDefaults.set(false, forKey: "enabled")
 settingsDefaults.set("Volume", forKey: "left")
 settingsDefaults.set("Brightness", forKey: "right")
-settingsDefaults.set(false, forKey: "top")
-settingsDefaults.set(true, forKey: "bottom")
 settingsDefaults.set(0.12, forKey: "width")
 settingsDefaults.set(1.7, forKey: "sensitivity")
 settingsDefaults.set(true, forKey: "inverted")
 settingsDefaults.set(false, forKey: "haptics")
 settingsDefaults.set(false, forKey: "icon")
 settingsDefaults.set(false, forKey: "overlay")
-settingsDefaults.removeObject(forKey: "dragTimeline")
 let loadedSettings = Settings(defaults: settingsDefaults)
 expect(!loadedSettings.enabled)
 expect(loadedSettings.map.left == .volume && loadedSettings.map.right == .brightness)
-expect(!loadedSettings.map.top && loadedSettings.map.bottom)
 expect(loadedSettings.map.width == 0.12 && loadedSettings.map.sensitivity == 1.7)
-expect(loadedSettings.map.inverted && loadedSettings.map.dragTimeline)
+expect(loadedSettings.map.inverted)
 expect(!loadedSettings.haptics && !loadedSettings.icon && !loadedSettings.overlay)
 expect(!loadedSettings.connected)
-expect(settingsDefaults.persistentDomain(forName: settingsSuiteName)?["dragTimeline"] == nil)
-loadedSettings.map.dragTimeline = false
 loadedSettings.map.width = 0.14
-expect(settingsDefaults.persistentDomain(forName: settingsSuiteName)?["dragTimeline"] as? Bool == false)
 let reloadedSettings = Settings(defaults: settingsDefaults)
-expect(!reloadedSettings.map.dragTimeline && reloadedSettings.map.width == 0.14)
+expect(reloadedSettings.map.width == 0.14)
 expect(reloadedSettings.map.left == .volume && reloadedSettings.map.right == .brightness)
-expect(!reloadedSettings.map.top && reloadedSettings.map.bottom)
 expect(reloadedSettings.map.inverted && reloadedSettings.map.sensitivity == 1.7)
 expect(!reloadedSettings.enabled && !reloadedSettings.haptics && !reloadedSettings.icon && !reloadedSettings.overlay)
 expect(!reloadedSettings.connected)
 settingsDefaults.removePersistentDomain(forName: settingsSuiteName)
 
-// The vertical direction preference must never invert a playback timeline.
-let top = Frame.finger(4, 0.45, 0.96)
-let forward = Frame.finger(4, 0.55, 0.96)
-let bottom = Frame.finger(4, 0.55, 0.04)
-let back = Frame.finger(4, 0.45, 0.04)
-let seek = Change(action: .seek, steps: 6, progress: 0.55)
-let rewind = Change(action: .seek, steps: -6, progress: 0.45)
-let relativeSeek = Change(action: .seek, steps: 6)
-expect(Mapping().dragTimeline)
-expect(swipe([top, forward, top]) == [seek, rewind])
-expect(swipe([bottom, back, bottom]) == [rewind, seek])
-expect(swipe([top, forward], Mapping(inverted: true, bottom: false)) == [seek])
-expect(swipe([top, forward], Mapping(dragTimeline: false)) == [relativeSeek])
-expect(swipe([top, forward], Mapping(top: false)).isEmpty)
-expect(swipe([bottom, back], Mapping(bottom: false)).isEmpty)
-expect(swipe([bottom, .multiple, back]).isEmpty)
-expect(swipe([top, .finger(4, 0.55, 0.75), forward]).isEmpty)
-let largeJump = swipe([top, .finger(4, 0.95, 0.97)])
-expect(largeJump.count == 1 && largeJump.first?.progress == 0.95)
-expect(swipe([top, .finger(4, 0.95, 0.97)], Mapping(dragTimeline: false)).isEmpty)
-expect(swipe([top, .finger(4, 0.47, 0.96)]).isEmpty)
-expect(swipe([top, .finger(4, 0.55, 0.96), .finger(4, 0.56, 0.96),
-              .finger(4, 0.57, 0.96)]) == [
-    seek, Change(action: .seek, steps: 0, progress: 0.56),
-    Change(action: .seek, steps: 1, progress: 0.57)
-])
-let corner = Frame.finger(4, 0.02, 0.02)
-let across = Frame.finger(4, 0.12, 0.02)
-let upward = Frame.finger(4, 0.02, 0.12)
-let cornerSeek = Change(action: .seek, steps: 6, progress: 0.12)
-expect(swipe([corner, across, upward]) == [cornerSeek])
-expect(swipe([corner, upward, across]) == [increase])
-expect(swipe([corner, across], Mapping(left: .off)) == [cornerSeek])
-expect(swipe([corner, .finger(4, 0.06, 0.06), across]).isEmpty)
-let cornerToEnd = swipe([
-    Frame.finger(9, 0.02, 0.02), Frame.finger(9, 0.30, 0.02),
-    Frame.finger(9, 0.60, 0.02), Frame.finger(9, 1.0, 0.02)
-])
-expect(cornerToEnd.map(\.progress) == [0.3, 0.6, 1.0])
-
-// Direct drag maps the finger's position along the edge to the timeline.
-let directChanges = swipe([
-    Frame.finger(5, 0.20, 0.96), Frame.finger(5, 0.40, 0.96),
-    Frame.finger(5, 0.60, 0.96), Frame.finger(5, 0.80, 0.96)
-])
-expect(directChanges.map(\.progress) == [0.4, 0.6, 0.8])
-expect(directChanges.map(\.steps) == [12, 12, 12])
-expect(directChanges.allSatisfy { $0.action == .seek })
-let fastDrag = swipe([Frame.finger(8, 0.20, 0.96), Frame.finger(8, 0.80, 0.96)])
-expect(fastDrag.map(\.progress) == [0.8])
-let backwards = swipe([
-    Frame.finger(6, 0.80, 0.04), Frame.finger(6, 0.60, 0.04),
-    Frame.finger(6, 0.40, 0.04), Frame.finger(6, 0.20, 0.04)
-])
-expect(backwards.map(\.progress) == [0.6, 0.4, 0.2])
-let lowSensitivity = swipe([Frame.finger(7, 0.45, 0.96), Frame.finger(7, 0.55, 0.96)],
-                            Mapping(sensitivity: 0.5))
-let highSensitivity = swipe([Frame.finger(7, 0.45, 0.96), Frame.finger(7, 0.55, 0.96)],
-                             Mapping(sensitivity: 2))
-expect(lowSensitivity.first?.progress == 0.55 && highSensitivity.first?.progress == 0.55)
-expect(lowSensitivity.first?.steps == 2 && highSensitivity.first?.steps == 9)
-let lowSensitivityJump = swipe([Frame.finger(10, 0.20, 0.96), Frame.finger(10, 0.80, 0.96)],
-                               Mapping(sensitivity: 0.5))
-expect(lowSensitivityJump.map(\.progress) == [0.8])
-var jitter = Gesture()
-let jitterChanges = [
-    Frame.finger(11, 0.50, 0.96), Frame.finger(11, 0.54, 0.96),
-    Frame.finger(11, 0.5388, 0.96), Frame.finger(11, 0.5412, 0.96),
-    Frame.finger(11, 0.5388, 0.96), Frame.finger(11, 0.543, 0.96)
-].compactMap { jitter.feed($0, Mapping()) }
-expect(jitterChanges.map(\.progress) == [0.54, 0.543])
-
+// Haptic cadence follows the measured side-swipe speed.
 var slow = Gesture(), fast = Gesture()
-_ = slow.feed(top, Mapping(), now: 1)
-_ = fast.feed(top, Mapping(), now: 1)
-expect(slow.feed(forward, Mapping(), now: 1.5) == seek)
-expect(fast.feed(forward, Mapping(), now: 1.04) == seek)
+_ = slow.feed(left, Mapping(), now: 1)
+_ = fast.feed(left, Mapping(), now: 1)
+expect(slow.feed(up, Mapping(), now: 1.5) == increase)
+expect(fast.feed(up, Mapping(), now: 1.04) == increase)
 expect(fast.speed > slow.speed)
 router.register(1) { true }
 router.register(2) { true }
@@ -320,117 +240,25 @@ expect(router.tick(2, enabled: true, now: 1.04, speed: fast.speed))
 expect(router.tick(1, enabled: true, now: 1.11, speed: slow.speed))
 expect(!router.tick(2, enabled: false, now: 1.11, speed: fast.speed))
 
-final class TestPlayer: MediaPlayer {
-    var item: Playback?
-    var commands = [Double]()
-    func current() -> Playback? { item }
-    func seek(to seconds: Double) { commands.append(seconds) }
-}
-let player = TestPlayer()
-expect(Playback(id: "a", seconds: 10, duration: 50, playing: false) == nil)
-expect(Playback(id: "a", seconds: 0, duration: 0, playing: true) == nil)
-expect(Playback(id: "a", seconds: .nan, duration: 50, playing: true) == nil)
-expect(Playback(id: "a", seconds: 0, duration: .infinity, playing: true) == nil)
-expect(ScrubSession(player: player).move(3) == nil && player.commands.isEmpty)
-player.item = Playback(id: "a", seconds: 5, duration: 3661, playing: true)
-let session = ScrubSession(player: player)
-expect(session.move(-10)?.label == "0:00 / 1:01:01")
-expect(session.move(-1) == nil)
-expect(session.move(6)?.seconds == 6)
-expect(session.move(2)?.seconds == 8)
-expect(player.commands == [0])
-session.flush()
-session.flush()
-expect(player.commands == [0, 8])
-expect(session.move(4000)?.seconds == 3661)
-player.item = Playback(id: "b", seconds: 1, duration: 3661, playing: true)
-session.flush()
-expect(player.commands == [0, 8] && session.move(1) == nil)
-let paused = ScrubSession(player: player)
-_ = paused.move(10)
-_ = paused.move(5)
-player.item = nil
-paused.flush()
-expect(player.commands == [0, 8, 11])
+// The top and bottom edges no longer participate in gestures.
+let topCenter = Frame.finger(4, 0.45, 0.96)
+expect(swipe([topCenter, .finger(4, 0.55, 0.96)]).isEmpty)
+expect(swipe([topCenter, .finger(4, 0.45, 0.86)]).isEmpty)
+let bottomCenter = Frame.finger(5, 0.55, 0.04)
+expect(swipe([bottomCenter, .finger(5, 0.45, 0.04)]).isEmpty)
+let topCorner = Frame.finger(6, 0.02, 0.96)
+expect(swipe([topCorner, .finger(6, 0.30, 0.96)]).isEmpty)
 
-let directPlayer = TestPlayer()
-directPlayer.item = Playback(id: "d", seconds: 10, duration: 100, playing: true)
-let directSession = ScrubSession(player: directPlayer)
-expect(directSession.move(Change(action: .seek, steps: 999, progress: 0.75))?.seconds == 75)
-directSession.flush()
-expect(directPlayer.commands == [75])
-expect(directSession.move(Change(action: .seek, steps: 10))?.seconds == 85)
-directSession.flush()
-expect(directPlayer.commands == [75, 85])
-let clampPlayer = TestPlayer()
-clampPlayer.item = Playback(id: "c", seconds: 20, duration: 100, playing: true)
-let clampSession = ScrubSession(player: clampPlayer)
-expect(clampSession.move(toProgress: -1)?.seconds == 0)
-let highPlayer = TestPlayer()
-highPlayer.item = Playback(id: "h", seconds: 20, duration: 100, playing: true)
-let highSession = ScrubSession(player: highPlayer)
-expect(highSession.move(toProgress: 1.5)?.seconds == 100)
-let integratedPlayer = TestPlayer()
-integratedPlayer.item = Playback(id: "i", seconds: 0, duration: 100, playing: true)
-let integratedSession = ScrubSession(player: integratedPlayer)
-for change in directChanges { _ = integratedSession.move(change) }
-integratedSession.flush()
-expect(integratedPlayer.commands == [40, 80])
-let invalidPlayer = TestPlayer()
-invalidPlayer.item = Playback(id: "n", seconds: 10, duration: 100, playing: true)
-let invalidSession = ScrubSession(player: invalidPlayer)
-expect(invalidSession.move(toProgress: .nan) == nil && invalidSession.move(toProgress: .infinity) == nil)
-expect(invalidPlayer.commands.isEmpty)
-
-// Real players can be active while macOS reports no current item. Exercise
-// the same device frames as a gesture without posting any keyboard events.
-let videoURL = URL(string: "https://www.bilibili.com/video/BV1mD421M7b7/?p=2")!
-let qqID = "com.tencent.QQMusicMac"
-let edgeID = "com.microsoft.edgemac"
-func route(_ bundle: String, _ role: String, _ url: URL? = nil, editable: Bool = false) -> PlayerShortcut? {
-    PlayerShortcut.resolve(bundle: bundle, role: role, page: url, editable: editable)
-}
-expect(route(qqID, "AXWindow") == .qqMusic)
-expect(route(qqID, "AXWebArea") == .qqMusic)
-expect(route(qqID, "AXTextField") == nil)
-expect(route(qqID, "AXGroup", editable: true) == nil)
-expect(route("com.tencent.qq", "AXWindow") == nil)
-expect(route(edgeID, "AXWebArea", videoURL) == .bilibili)
-expect(route("com.google.Chrome", "AXButton", videoURL) == .bilibili)
-expect(route("com.apple.Safari", "AXGroup", URL(string: "https://www.bilibili.com/bangumi/play/ep123")) == .bilibili)
-expect(route(edgeID, "AXTextArea", videoURL) == nil)
-expect(route(edgeID, "AXTextField", videoURL) == nil)
-expect(route(edgeID, "AXWebArea", videoURL, editable: true) == nil)
-expect(route(edgeID, "AXWebArea") == nil)
-expect(route("org.other", "AXWebArea", videoURL) == nil)
-for url in ["https://www.bilibili.com/", "https://www.bilibili.com/video/",
-            "https://live.bilibili.com/123", "https://www.bilibili.com.example.org/video/BV111",
-            "https://www.bilibili.com@other.org/video/BV111", "https://example.com/?url=bilibili.com/video/BV111",
-            "http://www.bilibili.com/video/BV111"] {
-    expect(route(edgeID, "AXWebArea", URL(string: url)) == nil)
-}
-expect(PlayerShortcut.qqMusic.flags == [.maskCommand, .maskShift])
-expect(PlayerShortcut.bilibili.flags.isEmpty)
-let qq = ShortcutTarget(player: .qqMusic, pid: 3, page: nil)
-let bili = ShortcutTarget(player: .bilibili, pid: 4, page: videoURL)
-for target in [qq, bili] {
-    var focus: ShortcutTarget? = target
-    var commands = [Bool]()
-    let native = ShortcutSession(target: target, current: { focus }, send: { commands.append($0); return true })
-    let steps = swipe([top, forward, top, .lifted, bottom, back])
-    expect(native.move(steps[0].steps, now: 1) != nil)
-    expect(native.move(steps[1].steps, now: 1.01) == nil)
-    expect(native.move(steps[2].steps, now: 2) != nil)
-    expect(commands == [true, false])
-    focus = nil
-    expect(native.move(8, now: 3) == nil)
-    focus = target
-    expect(native.move(8, now: 4) == nil)
-    expect(commands == [true, false])
-}
-let changedTab = ShortcutTarget(player: .bilibili, pid: 4, page: URL(string: "https://www.bilibili.com/video/BV2"))
-let switched = ShortcutSession(target: bili, current: { changedTab }, send: { _ in fatalError("Wrong tab") })
-expect(switched.move(5, now: 1) == nil)
-let denied = ShortcutSession(target: qq, current: { qq }, send: { _ in false })
-expect(denied.move(5, now: 1) == nil)
+// Side-edge gestures still work from the corners.
+let corner = Frame.finger(7, 0.02, 0.02)
+let upward = Frame.finger(7, 0.02, 0.12)
+let across = Frame.finger(7, 0.12, 0.02)
+expect(swipe([corner, upward, across]) == [increase])
+expect(swipe([corner, across, upward]).isEmpty)
+let topLeft = swipe([Frame.finger(8, 0.02, 0.96), Frame.finger(8, 0.02, 0.86)])
+expect(topLeft.count == 1 && topLeft.first?.action == .brightness && topLeft.first?.steps == -4)
+let topRight = swipe([Frame.finger(9, 0.98, 0.96), Frame.finger(9, 0.98, 0.86)])
+expect(topRight.count == 1 && topRight.first?.action == .volume && topRight.first?.steps == -4)
+let bottomRight = swipe([Frame.finger(10, 0.98, 0.04), Frame.finger(10, 0.98, 0.14)])
+expect(bottomRight.count == 1 && bottomRight.first?.action == .volume && bottomRight.first?.steps == 4)
 print("\(checks) checks passed")
